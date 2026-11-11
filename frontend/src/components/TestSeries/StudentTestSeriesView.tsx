@@ -3,6 +3,109 @@ import { apiGet, apiPost, apiPostForm, buildUrl } from "../../services/api";
 import AlertDialog, { AlertVariant } from "../AlertDialog";
 import "./StudentTestSeriesView.css";
 
+// ── Clean SVG Icons (Replacing Emojis) ───────────────────────────
+const TrophyIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "-2px" }}>
+    <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+    <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+    <path d="M4 22h16" />
+    <path d="M10 14.66V17c0 .55-.45 1-1 1H7v4h10v-4h-2c-.55 0-1-.45-1-1v-2.34" />
+    <path d="M18 2H6v7a6 6 0 0 0 12 0V2z" />
+  </svg>
+);
+
+const UserCheckIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "-2px" }}>
+    <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+    <circle cx="8.5" cy="7" r="4" />
+    <polyline points="17 11 19 13 23 9" />
+  </svg>
+);
+
+const CalendarIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "-2px" }}>
+    <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+    <line x1="16" y1="2" x2="16" y2="6" />
+    <line x1="8" y1="2" x2="8" y2="6" />
+    <line x1="3" y1="10" x2="21" y2="10" />
+  </svg>
+);
+
+const DownloadIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "-2px" }}>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="7 10 12 15 17 10" />
+    <line x1="12" y1="15" x2="12" y2="3" />
+  </svg>
+);
+
+const FileTextIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "-2px" }}>
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+    <polyline points="14 2 14 8 20 8" />
+    <line x1="16" y1="13" x2="8" y2="13" />
+    <line x1="16" y1="17" x2="8" y2="17" />
+    <polyline points="10 9 9 9 8 9" />
+  </svg>
+);
+
+const StarIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "-2px" }}>
+    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+  </svg>
+);
+
+const LightbulbIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "-2px" }}>
+    <path d="M9 18h6" />
+    <path d="M10 22h4" />
+    <path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14" />
+  </svg>
+);
+
+const BarChartIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "-2px" }}>
+    <line x1="18" y1="20" x2="18" y2="10" />
+    <line x1="12" y1="20" x2="12" y2="4" />
+    <line x1="6" y1="20" x2="6" y2="14" />
+  </svg>
+);
+
+const TargetIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "-2px" }}>
+    <circle cx="12" cy="12" r="10" />
+    <circle cx="12" cy="12" r="6" />
+    <circle cx="12" cy="12" r="2" />
+  </svg>
+);
+
+const CheckCircleIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "-2px" }}>
+    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+    <polyline points="22 4 12 14.01 9 11.01" />
+  </svg>
+);
+
+const LandmarkIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "-2px" }}>
+    <line x1="3" y1="22" x2="21" y2="22" />
+    <line x1="6" y1="18" x2="6" y2="11" />
+    <line x1="10" y1="18" x2="10" y2="11" />
+    <line x1="14" y1="18" x2="14" y2="11" />
+    <line x1="18" y1="18" x2="18" y2="11" />
+    <polygon points="12 2 20 7 4 7" />
+  </svg>
+);
+
+const UploadIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "-2px" }}>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="17 8 12 3 7 8" />
+    <line x1="12" y1="3" x2="12" y2="15" />
+  </svg>
+);
+
+
 // ─────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────
@@ -639,11 +742,11 @@ function SeriesDetailModal({
                         {statusMeta.icon} {statusMeta.label}
                       </span>
                       <span>⏱️ {paper.duration} min</span>
-                      <span>🎯 {paper.totalMarks} marks</span>
+                      <span><TargetIcon size={12} color="#2563eb" /> {paper.totalMarks} marks</span>
                       {paper.paperType === "mcq" ? (
-                        <span>🔢 {paper.questionCount} Questions</span>
+                        <span><FileTextIcon size={12} color="#64748b" /> {paper.questionCount} Questions</span>
                       ) : (
-                        <span>📝 {paper.paperType.toUpperCase()}</span>
+                        <span><FileTextIcon size={12} color="#64748b" /> {paper.paperType.toUpperCase()}</span>
                       )}
                       {paper.submissionConfig?.maxWordCount && (
                         <span>Max words: {paper.submissionConfig.maxWordCount}</span>
@@ -665,7 +768,7 @@ function SeriesDetailModal({
                         className="sts-btn sts-btn-primary sts-btn-sm"
                         onClick={() => setUploadTarget(paper)}
                       >
-                        📤 Submit Paper
+                        <UploadIcon size={13} /> Submit Paper
                       </button>
                     )}
                     {submitted && (
@@ -678,7 +781,7 @@ function SeriesDetailModal({
                         className="sts-btn sts-btn-secondary sts-btn-sm"
                         onClick={() => openResult(paper)}
                       >
-                        📊 View Result
+                        <BarChartIcon size={13} /> View Result
                       </button>
                     )}
                     {paper.score != null && paper.paperType === "mcq" && status === "submitted" && (
@@ -686,7 +789,7 @@ function SeriesDetailModal({
                         className="sts-btn sts-btn-secondary sts-btn-sm"
                         onClick={() => openResult(paper)}
                       >
-                        📊 View Scorecard
+                        <BarChartIcon size={13} /> View Scorecard
                       </button>
                     )}
                   </div>
@@ -703,7 +806,7 @@ function SeriesDetailModal({
               <div className="sts-result-card-header">
                 <div>
                   <div className="sts-result-card-title">
-                    🏆 {viewResultPaper.paperName} — Evaluation Report
+                    <TrophyIcon size={18} color="#d97706" /> {viewResultPaper.paperName} — Evaluation Report
                   </div>
                   <div className="sts-result-sub">
                     Paper {viewResultPaper.paperNumber} · {viewResultPaper.paperType.toUpperCase()}
@@ -743,7 +846,7 @@ function SeriesDetailModal({
                     <div className="sts-eval-meta-details">
                       {resultData.evaluatedBy && (
                         <div className="sts-eval-meta-row">
-                          <span className="sts-meta-icon">👨‍🏫</span>
+                          <span className="sts-meta-icon"><UserCheckIcon size={16} color="#2563eb" /></span>
                           <div>
                             <div className="sts-meta-lbl">Evaluated By</div>
                             <div className="sts-meta-val">{resultData.evaluatedBy}</div>
@@ -752,7 +855,7 @@ function SeriesDetailModal({
                       )}
                       {resultData.evaluatedAt && (
                         <div className="sts-eval-meta-row">
-                          <span className="sts-meta-icon">📅</span>
+                          <span className="sts-meta-icon"><CalendarIcon size={16} color="#2563eb" /></span>
                           <div>
                             <div className="sts-meta-lbl">Evaluation Date</div>
                             <div className="sts-meta-val">{fmtDate(resultData.evaluatedAt)}</div>
@@ -767,7 +870,7 @@ function SeriesDetailModal({
                           className="sts-eval-annotated-btn"
                           title="Download Annotated Paper with Examiner Marks"
                         >
-                          📥 Download Annotated Answer Sheet
+                          <DownloadIcon size={15} /> Download Annotated Answer Sheet
                         </a>
                       )}
                     </div>
@@ -777,7 +880,7 @@ function SeriesDetailModal({
                   {resultData.feedback && (
                     <div className="sts-eval-section-card sts-feedback-card">
                       <div className="sts-eval-card-header">
-                        <span className="sts-eval-card-icon">📝</span>
+                        <span className="sts-eval-card-icon"><FileTextIcon size={18} color="#2563eb" /></span>
                         <div>
                           <h4>Evaluator Overall Remarks</h4>
                           <p>General observations regarding presentation, structure, and answer quality</p>
@@ -793,7 +896,7 @@ function SeriesDetailModal({
                   {resultData.strengths && (
                     <div className="sts-eval-section-card sts-strengths-card">
                       <div className="sts-eval-card-header">
-                        <span className="sts-eval-card-icon">🌟</span>
+                        <span className="sts-eval-card-icon"><StarIcon size={18} color="#f59e0b" /></span>
                         <div>
                           <h4>Demonstrated Strengths & High Points</h4>
                           <p>Aspects where your answer stood out</p>
@@ -809,7 +912,7 @@ function SeriesDetailModal({
                   {resultData.improvementSuggestions && (
                     <div className="sts-eval-section-card sts-improvements-card">
                       <div className="sts-eval-card-header">
-                        <span className="sts-eval-card-icon">💡</span>
+                        <span className="sts-eval-card-icon"><LightbulbIcon size={18} color="#10b981" /></span>
                         <div>
                           <h4>Actionable Improvement Suggestions & Weaknesses</h4>
                           <p>Targeted suggestions from the examiner to boost your mains descriptive scores</p>
@@ -825,7 +928,7 @@ function SeriesDetailModal({
                   {resultData.criteriaScores && resultData.criteriaScores.length > 0 && (
                     <div className="sts-eval-section-card sts-rubric-card">
                       <div className="sts-eval-card-header">
-                        <span className="sts-eval-card-icon">📊</span>
+                        <span className="sts-eval-card-icon"><BarChartIcon size={18} color="#6366f1" /></span>
                         <div>
                           <h4>Criteria Rubric Breakdown</h4>
                           <p>Section-by-section scoring breakdown by the evaluation board</p>
@@ -887,7 +990,7 @@ function HistoryView({ history }: { history: HistoryItem[] }) {
   if (history.length === 0) {
     return (
       <div className="sts-empty">
-        <div className="sts-empty-icon">📊</div>
+        <div className="sts-empty-icon"><BarChartIcon size={36} color="#94a3b8" /></div>
         <h3>No completed test series yet</h3>
         <p>Your finished test papers, evaluator feedback, and scorecards will be archived here.</p>
       </div>
@@ -1073,7 +1176,7 @@ const StudentTestSeriesView: React.FC<Props> = ({ userName, onStartExam }) => {
       {/* Hero Header Section */}
       <div className="sts-hero-banner">
         <div className="sts-hero-content">
-          <div className="sts-hero-badge">🏛️ UPSC & Groups Examination Hub</div>
+          <div className="sts-hero-badge"><LandmarkIcon size={14} color="#2563eb" /> UPSC & Groups Examination Hub</div>
           <h1 className="sts-hero-title">Test Series & Multi-Paper Exams</h1>
           <p className="sts-hero-desc">
             Access UPSC Civil Services, State Groups, Optional Subject Tracks, and Daily Mock Series aligned with your course enrollment.
@@ -1107,13 +1210,13 @@ const StudentTestSeriesView: React.FC<Props> = ({ userName, onStartExam }) => {
             className={`sts-view-tab ${viewTab === "browse" ? "active" : ""}`}
             onClick={() => setViewTab("browse")}
           >
-            📚 Browse Test Series ({series.length})
+            <FileTextIcon size={14} /> Browse Test Series ({series.length})
           </button>
           <button
             className={`sts-view-tab ${viewTab === "history" ? "active" : ""}`}
             onClick={() => setViewTab("history")}
           >
-            📈 My Attempts & Results ({history.length})
+            <BarChartIcon size={14} /> My Attempts & Results ({history.length})
           </button>
         </div>
       </div>
@@ -1163,7 +1266,7 @@ const StudentTestSeriesView: React.FC<Props> = ({ userName, onStartExam }) => {
             </div>
           ) : filtered.length === 0 ? (
             <div className="sts-empty">
-              <div className="sts-empty-icon">📚</div>
+              <div className="sts-empty-icon"><FileTextIcon size={36} color="#94a3b8" /></div>
               <h3>No test series available</h3>
               <p>
                 {search || examTypeFilter
@@ -1259,10 +1362,10 @@ const StudentTestSeriesView: React.FC<Props> = ({ userName, onStartExam }) => {
 
                           <div className="sts-card-footer">
                             <div className="sts-meta-chips">
-                              <span className="sts-meta-chip">📄 {s.paperCount} Papers</span>
-                              <span className="sts-meta-chip">🎯 {s.totalMarks} Marks</span>
+                              <span className="sts-meta-chip"><FileTextIcon size={12} /> {s.paperCount} Papers</span>
+                              <span className="sts-meta-chip"><TargetIcon size={12} /> {s.totalMarks} Marks</span>
                               {s.validUntil && (
-                                <span className="sts-meta-chip">📅 Until {fmtDate(s.validUntil)}</span>
+                                <span className="sts-meta-chip"><CalendarIcon size={12} /> Until {fmtDate(s.validUntil)}</span>
                               )}
                             </div>
                             <button

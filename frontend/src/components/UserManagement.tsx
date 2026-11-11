@@ -71,6 +71,70 @@ function defaultStudentValidity() {
   return date.toISOString().slice(0, 10);
 }
 
+// Mobile-Contained Course Select (Cannot Overflow Screen or Modal)
+const BatchCourseSelect: React.FC<{
+  value: string;
+  onChange: (val: string) => void;
+}> = ({ value, onChange }) => {
+  const [open, setOpen] = useState(false);
+  const options = [
+    { value: "Banking PO/Clerk", label: "Banking PO / Clerk" },
+    { value: "SSC CGL/CHSL", label: "SSC Exams (CGL, CHSL, MTS)" },
+    { value: "RRB Railway NTPC/Group D", label: "Railway RRB" },
+    { value: "UPSC & State PSC", label: "UPSC & State PSC" },
+    { value: "Banking + SSC Combo", label: "Banking + SSC Combo" },
+    { value: "Defense & Police", label: "Defense & Police" },
+    { value: "Teaching & TET", label: "Teaching & TET" },
+    { value: "Insurance Exams", label: "Insurance Exams" },
+    { value: "General Aptitude", label: "General Aptitude" },
+  ];
+  const selected = options.find(o => o.value === value) || options[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [open]);
+
+  return (
+    <div className="batch-custom-select-container" onClick={e => e.stopPropagation()}>
+      <button
+        type="button"
+        className={`batch-custom-select-trigger ${open ? "open" : ""}`}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="batch-select-label">{selected.label}</span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform 0.2s ease" }}>
+          <polyline points="6 9 12 15 18 9" />
+        </svg>
+      </button>
+
+      {open && (
+        <div className="batch-custom-select-menu">
+          {options.map(opt => (
+            <div
+              key={opt.value}
+              className={`batch-custom-select-option ${opt.value === value ? "selected" : ""}`}
+              onClick={() => {
+                onChange(opt.value);
+                setOpen(false);
+              }}
+            >
+              <span>{opt.label}</span>
+              {opt.value === value && (
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const UserManagement: React.FC = () => {
   const [students, setStudents] = useState<Student[]>([]);
   const [batches, setBatches] = useState<BatchOption[]>([]);
@@ -399,14 +463,13 @@ const UserManagement: React.FC = () => {
           Are you sure you want to permanently delete candidate <strong>{student.name || student.userId}</strong> (<code>{student.userId}</code>)?
           <br />
           <span style={{ color: "#ef4444", fontSize: "12px", marginTop: "6px", display: "inline-block" }}>
-            ⚠️ All attempts, scorecards, and violation logs for this student will be deleted.
+            All attempts, scorecards, and violation logs for this student will be deleted.
           </span>
         </>
       ),
       confirmText: "Yes, Delete Student",
       variant: "danger",
-      icon: "🗑️",
-      action: async () => {
+            action: async () => {
         try {
           await apiDelete(`/admin/users/${student.id || student.userId}`);
           showPopup(`Student '${student.name || student.userId}' removed successfully.`, "success", "Candidate Removed");
@@ -436,8 +499,7 @@ const UserManagement: React.FC = () => {
       ),
       confirmText: isBlocking ? "Yes, Block Candidate" : "Yes, Unblock Candidate",
       variant: isBlocking ? "danger" : "unblock",
-      icon: isBlocking ? "🚫" : "🔓",
-      action: async () => {
+            action: async () => {
         try {
           await apiPut(`/admin/users/${student.id}/status`, { isActive: !student.isActive });
           showPopup(`Student access ${student.isActive ? "blocked" : "unblocked"} successfully.`, "success", "Status Updated");
@@ -1276,20 +1338,10 @@ const UserManagement: React.FC = () => {
                   </div>
                   <div className="batch-form-field">
                     <label>Course</label>
-                    <select
+                    <BatchCourseSelect
                       value={newBatchStream}
-                      onChange={e => setNewBatchStream(e.target.value)}
-                    >
-                      <option value="Banking PO/Clerk">Banking PO / Clerk</option>
-                      <option value="SSC CGL/CHSL">SSC Exams (CGL, CHSL, MTS)</option>
-                      <option value="RRB Railway NTPC/Group D">Railway RRB</option>
-                      <option value="UPSC & State PSC">UPSC & State PSC</option>
-                      <option value="Banking + SSC Combo">Banking + SSC Combo</option>
-                      <option value="Defense & Police">Defense & Police</option>
-                      <option value="Teaching & TET">Teaching & TET</option>
-                      <option value="Insurance Exams">Insurance Exams</option>
-                      <option value="General Aptitude">General Aptitude</option>
-                    </select>
+                      onChange={val => setNewBatchStream(val)}
+                    />
                   </div>
                   <div className="batch-form-field">
                     <label>Joining / Start Date *</label>
@@ -1484,7 +1536,7 @@ const UserManagement: React.FC = () => {
                     </div>
                     <div className="result-stat success">
                       <span className="label">Created Successfully</span>
-                      <span className="val">✓ {bulkResult.createdCount}</span>
+                      <span className="val">{bulkResult.createdCount}</span>
                     </div>
                     <div className="result-stat danger">
                       <span className="label">Failed / Skipped</span>
@@ -1563,10 +1615,26 @@ const UserManagement: React.FC = () => {
       {inScreenToast && (
         <div className={`screen-popup-toast ${inScreenToast.type}`} onClick={() => setInScreenToast(null)}>
           <div className="popup-icon-col">
-            {inScreenToast.type === "success" && <span className="popup-icon-sym success">✓</span>}
-            {inScreenToast.type === "error" && <span className="popup-icon-sym error">✕</span>}
-            {inScreenToast.type === "warning" && <span className="popup-icon-sym warning">⚠️</span>}
-            {inScreenToast.type === "info" && <span className="popup-icon-sym info">ℹ️</span>}
+            {inScreenToast.type === "success" && (
+              <span className="popup-icon-sym success">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+              </span>
+            )}
+            {inScreenToast.type === "error" && (
+              <span className="popup-icon-sym error">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+              </span>
+            )}
+            {inScreenToast.type === "warning" && (
+              <span className="popup-icon-sym warning">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
+              </span>
+            )}
+            {inScreenToast.type === "info" && (
+              <span className="popup-icon-sym info">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg>
+              </span>
+            )}
           </div>
           <div className="popup-content-col">
             <div className="popup-header-row">

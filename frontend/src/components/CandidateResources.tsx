@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { API_BASE, apiGet, apiPost } from "../services/api";
+import { API_BASE, apiGet, apiPost, getMediaUrl } from "../services/api";
 import "./CandidateResources.css";
 
 export interface CandidateBookmark {
@@ -184,6 +184,8 @@ export const CandidateBookmarks = ({
 export const CandidateAnnouncements = ({ userId }: { userId: string }) => {
   const [announcements, setAnnouncements] = useState<CandidateAnnouncement[]>([]);
   const [loading, setLoading] = useState(true);
+  const [enlargedImage, setEnlargedImage] = useState<{ url: string; title: string } | null>(null);
+  const [zoomScale, setZoomScale] = useState<number>(1);
 
   useEffect(() => {
     apiGet<{ announcements: CandidateAnnouncement[] }>(`/answerer/announcements?userId=${encodeURIComponent(userId)}`)
@@ -191,6 +193,27 @@ export const CandidateAnnouncements = ({ userId }: { userId: string }) => {
       .catch(console.error)
       .finally(() => setLoading(false));
   }, [userId]);
+
+  const handleOpenImage = (url: string, title: string) => {
+    setZoomScale(1);
+    setEnlargedImage({ url, title });
+  };
+
+  const handleZoomIn = () => {
+    setZoomScale((prev) => Math.min(4, +(prev + 0.5).toFixed(1)));
+  };
+
+  const handleZoomOut = () => {
+    setZoomScale((prev) => Math.max(1, +(prev - 0.5).toFixed(1)));
+  };
+
+  const handleResetZoom = () => {
+    setZoomScale(1);
+  };
+
+  const handleDoubleTap = () => {
+    setZoomScale((prev) => (prev > 1 ? 1 : 2.2));
+  };
 
   return (
     <section className="portal-page resource-page">
@@ -206,21 +229,141 @@ export const CandidateAnnouncements = ({ userId }: { userId: string }) => {
         </div>
       ) : (
         <div className="announcement-list">
-          {announcements.map((item) => (
-            <article key={item.id}>
-              {item.imageUrl && <img src={item.imageUrl} alt={item.title} />}
-              <div>
-                <small>{new Date(item.publishAt || item.createdAt).toLocaleDateString()}</small>
-                <h3>{item.title}</h3>
-                <p>{item.message}</p>
-                {item.linkUrl && (
-                  <a href={item.linkUrl} target="_blank" rel="noreferrer">
-                    Read details <span>→</span>
-                  </a>
+          {announcements.map((item) => {
+            const hasImage = Boolean(item.imageUrl);
+            const mediaUrl = hasImage ? getMediaUrl(item.imageUrl) : "";
+
+            return (
+              <article key={item.id} className={hasImage ? "has-banner-image" : ""}>
+                {hasImage && (
+                  <div
+                    className="announcement-image-container"
+                    onClick={() => handleOpenImage(mediaUrl, item.title)}
+                    title="Click to view full screen with zoom"
+                  >
+                    <img
+                      src={mediaUrl}
+                      alt={item.title}
+                      loading="lazy"
+                      onError={(e) => {
+                        (e.currentTarget.parentElement as HTMLElement)?.style.setProperty("display", "none");
+                      }}
+                    />
+                    <span className="ann-zoom-badge">🔍 Tap to Zoom Full Screen</span>
+                  </div>
                 )}
+                <div className="announcement-content">
+                  <div className="announcement-top-meta">
+                    <span className="ann-date-pill">
+                      📅 {new Date(item.publishAt || item.createdAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                    </span>
+                  </div>
+                  <h3>{item.title}</h3>
+                  <p className="announcement-body-text">{item.message}</p>
+                  {item.linkUrl && (
+                    <a href={item.linkUrl} target="_blank" rel="noreferrer" className="ann-action-link">
+                      Open Attached Link <span>→</span>
+                    </a>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Full Resolution Immersive Image Lightbox Modal with Zoom & Back Button */}
+      {enlargedImage && (
+        <div className="ann-lightbox-backdrop" onClick={() => { setEnlargedImage(null); setZoomScale(1); }}>
+          <div className="ann-lightbox-box" onClick={(e) => e.stopPropagation()}>
+            <div className="ann-lightbox-header">
+              <div className="ann-lightbox-header-left">
+                <button
+                  type="button"
+                  className="ann-lightbox-back-btn"
+                  onClick={() => { setEnlargedImage(null); setZoomScale(1); }}
+                  aria-label="Back to announcements"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="19" y1="12" x2="5" y2="12"></line>
+                    <polyline points="12 19 5 12 12 5"></polyline>
+                  </svg>
+                  <span>Back</span>
+                </button>
+                <h4 title={enlargedImage.title}>{enlargedImage.title}</h4>
               </div>
-            </article>
-          ))}
+
+              <div className="ann-lightbox-header-actions">
+                {/* Zoom Controls */}
+                <div className="ann-zoom-controls">
+                  <button
+                    type="button"
+                    className="ann-zoom-btn"
+                    onClick={handleZoomOut}
+                    disabled={zoomScale <= 1}
+                    title="Zoom Out"
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    className="ann-zoom-btn ann-zoom-pct-btn"
+                    onClick={handleResetZoom}
+                    title="Click to reset zoom to 100%"
+                  >
+                    {Math.round(zoomScale * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    className="ann-zoom-btn"
+                    onClick={handleZoomIn}
+                    disabled={zoomScale >= 4}
+                    title="Zoom In"
+                  >
+                    +
+                  </button>
+                </div>
+
+                <a
+                  href={enlargedImage.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="ann-lightbox-open-btn"
+                  title="Open original in new browser tab"
+                >
+                  Open Original ↗
+                </a>
+
+                <button
+                  type="button"
+                  className="ann-lightbox-close-btn"
+                  onClick={() => { setEnlargedImage(null); setZoomScale(1); }}
+                  aria-label="Close"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div
+              className={`ann-lightbox-body ${zoomScale > 1 ? "is-zoomed" : ""}`}
+              onDoubleClick={handleDoubleTap}
+            >
+              <div
+                className="ann-lightbox-img-wrapper"
+                style={{
+                  transform: `scale(${zoomScale})`,
+                  transformOrigin: "center center",
+                  transition: "transform 0.18s ease-out",
+                }}
+              >
+                <img src={enlargedImage.url} alt={enlargedImage.title} />
+              </div>
+              <span className="ann-lightbox-hint">
+                💡 Double tap or use +/- to zoom image
+              </span>
+            </div>
+          </div>
         </div>
       )}
     </section>

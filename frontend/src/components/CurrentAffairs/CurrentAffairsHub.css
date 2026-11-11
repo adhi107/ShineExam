@@ -1,3 +1,220 @@
+
+/* ── Play Store Style Search & Filter Bar ────────────────────────────── */
+.ca-playstore-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  max-width: 520px;
+  min-width: 0;
+}
+
+.ca-search-input-pill {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  background: #f8fafc;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  gap: 8px;
+  transition: all 0.15s ease;
+  box-sizing: border-box;
+}
+
+.ca-search-input-pill:focus-within {
+  border-color: #2563eb;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.ca-search-input {
+  width: 100%;
+  height: 100% !important;
+  max-height: 38px !important;
+  background: transparent !important;
+  border: none !important;
+  outline: none !important;
+  font-size: 0.86rem !important;
+  color: #0f172a;
+  padding: 0 !important;
+  box-sizing: border-box;
+}
+
+.ca-search-clear-btn {
+  background: #e2e8f0;
+  border: none;
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: #475569;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.ca-search-clear-btn:hover {
+  background: #cbd5e1;
+  color: #0f172a;
+}
+
+.ca-date-filter-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ca-date-input-box {
+  height: 40px;
+  background: #f8fafc;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  gap: 6px;
+  box-sizing: border-box;
+  position: relative;
+}
+
+.ca-date-input-box:focus-within {
+  border-color: #2563eb;
+  background: #ffffff;
+}
+
+.ca-date-icon {
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  color: #64748b;
+  pointer-events: none;
+}
+
+.ca-date-picker-native {
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 0.82rem;
+  color: #1e293b;
+  cursor: pointer;
+  padding: 0;
+  max-width: 120px;
+  font-family: inherit;
+}
+
+.ca-date-clear-pill {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  border-radius: 8px;
+  height: 38px;
+  padding: 0 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* ── Play Store Reader Topbar Controls ───────────────────────────────── */
+.ca-reader-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.ca-reader-back-btn {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #1e293b;
+  font-size: 0.85rem;
+  font-weight: 700;
+  padding: 7px 14px;
+  border-radius: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.ca-reader-back-btn:hover {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #2563eb;
+}
+
+.ca-reader-actions-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ca-reader-admin-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ca-reader-font-toggle {
+  display: flex;
+  background: #f1f5f9;
+  border-radius: 8px;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid #e2e8f0;
+}
+
+.ca-font-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  cursor: pointer;
+  color: #475569;
+}
+
+.ca-font-btn.active {
+  background: #ffffff;
+  color: #1d4ed8;
+  font-weight: 800;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+}
+
+.ca-reader-bookmark-pill {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  color: #475569;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ca-reader-bookmark-pill.saved {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
 /* ═══════════════════════════════════════════════════════════════
    Current Affairs Hub — Enterprise Ultra-Premium Light Theme
    ═══════════════════════════════════════════════════════════════ */
@@ -1463,6 +1680,108 @@
   overflow: hidden;
 }
 
+.ca-mobile-doc-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+  border-bottom: 1px solid #334155;
+  color: #f8fafc;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.ca-mobile-doc-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ca-mobile-doc-icon {
+  font-size: 24px;
+  flex-shrink: 0;
+}
+
+.ca-mobile-doc-info div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ca-mobile-doc-info strong {
+  font-size: 0.92rem;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ca-mobile-doc-info small {
+  font-size: 0.78rem;
+  color: #94a3b8;
+}
+
+.ca-mobile-doc-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ca-mobile-open-direct-btn {
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  color: #ffffff !important;
+  font-size: 0.85rem;
+  font-weight: 700;
+  padding: 8px 14px;
+  border-radius: 8px;
+  text-decoration: none;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.ca-mobile-open-direct-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.5);
+}
+
+.ca-mobile-download-direct-btn {
+  background: #334155;
+  color: #f1f5f9;
+  border: 1px solid #475569;
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.ca-mobile-download-direct-btn:hover {
+  background: #475569;
+  color: #ffffff;
+}
+
+.ca-pdf-fallback-box {
+  padding: 32px 20px;
+  text-align: center;
+  background: #ffffff;
+  border-radius: 12px;
+  max-width: 440px;
+  margin: 30px auto;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
+}
+
 .ca-mobile-pdf-bar {
   display: flex;
   align-items: center;
@@ -1780,13 +2099,13 @@
   }
 
   .ca-title {
-    font-size: 1.3rem;
+    font-size: 1.25rem;
   }
 
   .ca-stats-grid {
     grid-template-columns: repeat(2, 1fr);
-    gap: 10px;
-    padding: 12px 14px 0;
+    gap: 8px;
+    padding: 10px 12px 0;
   }
 
   .ca-stats-grid > .ca-stat-card:last-child {
@@ -1794,31 +2113,182 @@
   }
 
   .ca-stat-card {
-    padding: 10px 14px;
+    padding: 8px 12px;
     border-radius: 10px;
   }
 
   .ca-stat-val {
-    font-size: 1.25rem;
+    font-size: 1.15rem;
   }
 
   .ca-nav-bar {
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
-    padding: 10px 14px;
+    padding: 8px 12px;
   }
 
   .ca-tabs {
+    display: flex !important;
     width: 100%;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    flex-wrap: nowrap;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    scrollbar-width: none !important;
+    flex-wrap: nowrap !important;
+    gap: 8px !important;
+    padding-bottom: 4px;
   }
 
-  .ca-search-box {
+  .ca-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ca-tab {
+    flex-shrink: 0 !important;
+    white-space: nowrap !important;
+    padding: 8px 14px !important;
+    font-size: 0.82rem !important;
+  }
+
+  .ca-category-bar {
+    display: flex !important;
+    overflow-x: auto !important;
+    white-space: nowrap !important;
+    -webkit-overflow-scrolling: touch !important;
+    scrollbar-width: none !important;
+    padding: 8px 12px !important;
+    gap: 8px !important;
+    margin: 0 !important;
+  }
+
+  .ca-category-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ca-cat-pill {
+    flex-shrink: 0 !important;
+    white-space: nowrap !important;
+    padding: 6px 14px !important;
+    font-size: 0.8rem !important;
+  }
+
+  .ca-playstore-search-bar {
+    width: 100% !important;
+    max-width: 100% !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+  }
+
+  .ca-search-input-pill {
+    width: 100% !important;
+    height: 40px !important;
+    box-sizing: border-box !important;
+  }
+
+  .ca-date-filter-wrap {
+    width: 100% !important;
+    justify-content: space-between !important;
+  }
+
+  .ca-date-input-box {
+    flex: 1 !important;
+    height: 38px !important;
+  }
+
+  .ca-date-picker-native {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .ca-reader-container {
+    margin: 8px 0 28px !important;
+    padding: 16px 14px calc(90px + env(safe-area-inset-bottom, 0px)) !important;
+    border-radius: 12px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .ca-reader-topbar {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+  }
+
+  .ca-reader-actions-group {
+    justify-content: space-between !important;
+    width: 100% !important;
+  }
+
+  .ca-mobile-doc-banner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 10px 12px;
+  }
+
+  .ca-mobile-doc-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
     width: 100%;
-    min-width: 100%;
+  }
+
+  .ca-mobile-open-direct-btn,
+  .ca-mobile-download-direct-btn {
+    justify-content: center;
+    width: 100%;
+    padding: 9px 8px;
+    font-size: 0.8rem;
+  }
+
+  .ca-quiz-modal {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
+  }
+
+  .ca-quiz-modal-header {
+    padding: 12px 14px;
+  }
+
+  .ca-quiz-modal-body {
+    padding: 14px 12px;
+  }
+
+  .ca-question-stem {
+    font-size: 1rem;
+    margin-bottom: 14px;
+  }
+
+  .ca-player-opt-btn {
+    padding: 10px 12px;
+    font-size: 0.86rem;
+  }
+
+  .ca-palette-bar {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 6px;
+  }
+
+  .ca-reader-image {
+    max-height: 220px !important;
+    object-fit: contain !important;
+    background: #0f172a !important;
+    border-radius: 10px !important;
+    margin-bottom: 16px !important;
+  }
+
+  .ca-mcq-opts {
+    grid-template-columns: 1fr !important;
+  }
+
+  .ca-mcq-opt {
+    padding: 10px 12px !important;
+    min-height: 44px !important;
   }
 }

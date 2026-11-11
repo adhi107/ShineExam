@@ -75,7 +75,18 @@ def admin_view_document(document_id):
     if not doc: return jsonify({"error": "Document not found"}), 404
     path = UPLOAD_DIR / doc.get("filename", "")
     if not path.is_file(): return jsonify({"error": "Document file is missing"}), 404
-    return send_file(path, as_attachment=False, download_name=doc.get("originalName") or path.name, mimetype=doc.get("mimeType"))
+    mimetype = doc.get("mimeType")
+    if not mimetype or mimetype == "application/octet-stream":
+        ext = path.suffix.lower()
+        if ext == ".pdf": mimetype = "application/pdf"
+        elif ext in (".png", ".jpg", ".jpeg"): mimetype = f"image/{ext.replace('.', '')}"
+        elif ext == ".txt": mimetype = "text/plain"
+    resp = send_file(path, as_attachment=False, download_name=doc.get("originalName") or path.name, mimetype=mimetype)
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Content-Disposition"] = f'inline; filename="{doc.get("originalName") or path.name}"'
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers.pop("X-Frame-Options", None)
+    return resp
 
 
 @admin_documents_bp.get("/<document_id>/download")
@@ -139,15 +150,32 @@ def download_document(document_id):
 
 @answerer_resources_bp.get("/documents/<document_id>/view")
 def view_document(document_id):
-    user_id=str(request.args.get("userId") or "").strip();db=get_db()
-    try:oid=ObjectId(document_id)
-    except Exception:return jsonify({"error":"Invalid document id"}),400
-    if not db.document_assignments.find_one({"documentId":oid,"userId":user_id}):return jsonify({"error":"Document not assigned"}),403
-    doc=db.documents.find_one({"_id":oid})
-    if not doc:return jsonify({"error":"Document not found"}),404
-    path=UPLOAD_DIR/doc.get("filename","")
-    if not path.is_file():return jsonify({"error":"Document file is missing"}),404
-    return send_file(path,as_attachment=False,download_name=doc.get("originalName") or path.name,mimetype=doc.get("mimeType"))
+    user_id = str(request.args.get("userId") or "").strip()
+    db = get_db()
+    try:
+        oid = ObjectId(document_id)
+    except Exception:
+        return jsonify({"error": "Invalid document id"}), 400
+    if not db.document_assignments.find_one({"documentId": oid, "userId": user_id}):
+        return jsonify({"error": "Document not assigned"}), 403
+    doc = db.documents.find_one({"_id": oid})
+    if not doc:
+        return jsonify({"error": "Document not found"}), 404
+    path = UPLOAD_DIR / doc.get("filename", "")
+    if not path.is_file():
+        return jsonify({"error": "Document file is missing"}), 404
+    mimetype = doc.get("mimeType")
+    if not mimetype or mimetype == "application/octet-stream":
+        ext = path.suffix.lower()
+        if ext == ".pdf": mimetype = "application/pdf"
+        elif ext in (".png", ".jpg", ".jpeg"): mimetype = f"image/{ext.replace('.', '')}"
+        elif ext == ".txt": mimetype = "text/plain"
+    resp = send_file(path, as_attachment=False, download_name=doc.get("originalName") or path.name, mimetype=mimetype)
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Content-Disposition"] = f'inline; filename="{doc.get("originalName") or path.name}"'
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers.pop("X-Frame-Options", None)
+    return resp
 
 
 @answerer_resources_bp.get("/bookmarks")
@@ -172,7 +200,20 @@ def toggle_bookmark():
 
 
 def _announcement_json(row, user_ids=None):
-    return {"id":str(row["_id"]),"title":row.get("title", ""),"message":row.get("message", ""),"linkUrl":row.get("linkUrl", ""),"imageName":row.get("imageName", ""),"imageUrl":f"/answerer/announcements/{row['_id']}/image" if row.get("imageName") else "","publishAt":row.get("publishAt"),"expiresAt":row.get("expiresAt"),"createdAt":row.get("createdAt"),"assignedUserIds":user_ids or [],"assignedCount":len(user_ids or [])}
+    return {
+        "id": str(row["_id"]),
+        "title": row.get("title", ""),
+        "message": row.get("message", ""),
+        "linkUrl": row.get("linkUrl", ""),
+        "imageName": row.get("imageName", ""),
+        "imageUrl": f"/api/answerer/announcements/{row['_id']}/image" if row.get("imageName") else "",
+        "publishAt": row.get("publishAt"),
+        "expiresAt": row.get("expiresAt"),
+        "createdAt": row.get("createdAt"),
+        "priority": row.get("priority", "normal"),
+        "assignedUserIds": user_ids or [],
+        "assignedCount": len(user_ids or [])
+    }
 
 
 def _parse_announcement_datetime(value):
@@ -269,6 +310,96 @@ def announcement_collection():
     return jsonify({"announcement": to_jsonable(_announcement_json(doc))}), 201
 
 
+@admin_announcements_bp.route("/<announcement_id>", methods=["PUT", "POST"])
+def update_announcement(announcement_id):
+    db = get_db()
+    try:
+        oid = ObjectId(announcement_id)
+    except Exception:
+        return jsonify({"error": "Invalid announcement id"}), 400
+    row = db.announcements.find_one({"_id": oid})
+    if not row:
+        return jsonify({"error": "Announcement not found"}), 404
+
+    json_data = request.get_json(silent=True) or {}
+    title = str(request.form.get("title") or json_data.get("title") or "").strip()
+    message = str(request.form.get("message") or json_data.get("message") or "").strip()
+    if not title or not message:
+        return jsonify({"error": "Title and message are required"}), 400
+
+    raw_publish = request.form.get("publishAt") or json_data.get("publishAt")
+    raw_expires = request.form.get("expiresAt") or json_data.get("expiresAt")
+    publish_at = _parse_announcement_datetime(raw_publish)
+    expires_at = _parse_announcement_datetime(raw_expires) if raw_expires else None
+    if publish_at and expires_at and expires_at <= publish_at:
+        return jsonify({"error": "Expire date must be after the publish date"}), 400
+
+    link_url = str(request.form.get("linkUrl") or json_data.get("linkUrl") or "").strip()
+    priority = str(request.form.get("priority") or json_data.get("priority") or row.get("priority", "normal")).strip()
+
+    remove_image = str(request.form.get("removeImage") or json_data.get("removeImage") or "").lower() in ("true", "1")
+    image = request.files.get("image")
+
+    image_name = row.get("imageName", "")
+    if remove_image and not image:
+        if image_name:
+            old_p = ANNOUNCEMENT_DIR / image_name
+            if old_p.is_file():
+                try: old_p.unlink()
+                except Exception: pass
+        image_name = ""
+    elif image and image.filename:
+        original = secure_filename(image.filename)
+        extension = original.rsplit(".", 1)[-1].lower() if "." in original else ""
+        if extension not in {"png", "jpg", "jpeg", "webp"}:
+            return jsonify({"error": "Announcement image must be PNG, JPG, or WEBP"}), 400
+        if image_name:
+            old_p = ANNOUNCEMENT_DIR / image_name
+            if old_p.is_file():
+                try: old_p.unlink()
+                except Exception: pass
+        image_name = f"{uuid.uuid4().hex}.{extension}"
+        image.save(ANNOUNCEMENT_DIR / image_name)
+
+    update_data = {
+        "title": title,
+        "message": message,
+        "linkUrl": link_url,
+        "priority": priority,
+        "imageName": image_name,
+        "updatedAt": datetime.utcnow()
+    }
+    if raw_publish is not None:
+        update_data["publishAt"] = publish_at
+    if raw_expires is not None:
+        update_data["expiresAt"] = expires_at
+
+    db.announcements.update_one({"_id": oid}, {"$set": update_data})
+    updated_doc = db.announcements.find_one({"_id": oid})
+    user_ids = db.announcement_assignments.distinct("userId", {"announcementId": oid})
+    return jsonify({
+        "announcement": to_jsonable(_announcement_json(updated_doc, user_ids)),
+        "message": "Announcement updated successfully"
+    })
+
+
+@admin_announcements_bp.get("/<announcement_id>/image")
+def admin_announcement_image(announcement_id):
+    try:
+        row = get_db().announcements.find_one({"_id": ObjectId(announcement_id)})
+    except Exception:
+        row = None
+    if not row or not row.get("imageName"):
+        return jsonify({"error": "Image not found"}), 404
+    path = ANNOUNCEMENT_DIR / row["imageName"]
+    if not path.is_file():
+        return jsonify({"error": "Image file is missing"}), 404
+    resp = send_file(path)
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
 @admin_announcements_bp.delete("/<announcement_id>")
 def delete_announcement(announcement_id):
     db=get_db()
@@ -356,9 +487,16 @@ def candidate_announcements():
 
 @answerer_resources_bp.get("/announcements/<announcement_id>/image")
 def announcement_image(announcement_id):
-    try:row=get_db().announcements.find_one({"_id":ObjectId(announcement_id)})
-    except Exception:row=None
-    if not row or not row.get("imageName"):return jsonify({"error":"Image not found"}),404
-    path=ANNOUNCEMENT_DIR/row["imageName"]
-    if not path.is_file():return jsonify({"error":"Image file is missing"}),404
-    return send_file(path)
+    try:
+        row = get_db().announcements.find_one({"_id": ObjectId(announcement_id)})
+    except Exception:
+        row = None
+    if not row or not row.get("imageName"):
+        return jsonify({"error": "Image not found"}), 404
+    path = ANNOUNCEMENT_DIR / row["imageName"]
+    if not path.is_file():
+        return jsonify({"error": "Image file is missing"}), 404
+    resp = send_file(path)
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp

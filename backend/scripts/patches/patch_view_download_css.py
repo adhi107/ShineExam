@@ -317,7 +317,7 @@ with open(tsx_path, "r", encoding="utf-8") as f:
     tsx_code = f.read()
 
 # 3a. In EvalModal, add view sheet button & preview toggle
-old_eval_modal_header_buttons = '''              {submission.filename ? (
+old_eval_modal_header_buttons = """              {submission.filename ? (
                 <a href={downloadUrl} target="_blank" rel="noreferrer" className="ats-btn ats-btn-primary ats-btn-sm" style={{ textDecoration: "none", flexShrink: 0 }}>
                   <DownloadIcon size={14} style={{ marginRight: 5 }} /> Download Sheet
                 </a>
@@ -325,9 +325,9 @@ old_eval_modal_header_buttons = '''              {submission.filename ? (
                 <span className="ats-eval-tag" style={{ fontWeight: 700, color: "#2563eb", background: "#eff6ff" }}>
                   💻 Online Attempt
                 </span>
-              )}'''
+              )}"""
 
-new_eval_modal_header_buttons = '''              {submission.filename ? (
+new_eval_modal_header_buttons = """              {submission.filename ? (
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0 }}>
                   <button
                     type="button"
@@ -353,7 +353,7 @@ new_eval_modal_header_buttons = '''              {submission.filename ? (
                 <span className="ats-eval-tag" style={{ fontWeight: 700, color: "#2563eb", background: "#eff6ff" }}>
                   💻 Online Attempt
                 </span>
-              )}'''
+              )}"""
 
 if old_eval_modal_header_buttons in tsx_code:
     tsx_code = tsx_code.replace(old_eval_modal_header_buttons, new_eval_modal_header_buttons)
@@ -362,20 +362,20 @@ else:
     print("WARNING: old_eval_modal_header_buttons not found")
 
 # Add showDocPreview state to EvalModal
-old_eval_modal_state = '''function EvalModal({ submission, onClose, onSaved }: {
+old_eval_modal_state = """function EvalModal({ submission, onClose, onSaved }: {
   submission: Submission;
   onClose: () => void;
   onSaved: (s: Submission) => void;
 }) {
-  const [score, setScore] = useState<string>(submission.score != null ? String(submission.score) : "");'''
+  const [score, setScore] = useState<string>(submission.score != null ? String(submission.score) : "");"""
 
-new_eval_modal_state = '''function EvalModal({ submission, onClose, onSaved }: {
+new_eval_modal_state = """function EvalModal({ submission, onClose, onSaved }: {
   submission: Submission;
   onClose: () => void;
   onSaved: (s: Submission) => void;
 }) {
   const [showDocPreview, setShowDocPreview] = useState(false);
-  const [score, setScore] = useState<string>(submission.score != null ? String(submission.score) : "");'''
+  const [score, setScore] = useState<string>(submission.score != null ? String(submission.score) : "");"""
 
 if old_eval_modal_state in tsx_code:
     tsx_code = tsx_code.replace(old_eval_modal_state, new_eval_modal_state)
@@ -384,12 +384,12 @@ else:
     print("WARNING: old_eval_modal_state not found")
 
 # Add inline preview box inside EvalModal right after ats-eval-info-card
-old_info_card_close = '''            )}
+old_info_card_close = """            )}
           </div>
 
-          <div className="ats-form-grid" style={{ gridTemplateColumns: "1fr 1fr 1fr", marginTop: 16 }}>'''
+          <div className="ats-form-grid" style={{ gridTemplateColumns: "1fr 1fr 1fr", marginTop: 16 }}>"""
 
-new_info_card_close = '''            )}
+new_info_card_close = """            )}
           </div>
 
           {showDocPreview && submission.filename && (
@@ -419,7 +419,7 @@ new_info_card_close = '''            )}
             </div>
           )}
 
-          <div className="ats-form-grid" style={{ gridTemplateColumns: "1fr 1fr 1fr", marginTop: 16 }}>'''
+          <div className="ats-form-grid" style={{ gridTemplateColumns: "1fr 1fr 1fr", marginTop: 16 }}>"""
 
 if old_info_card_close in tsx_code:
     tsx_code = tsx_code.replace(old_info_card_close, new_info_card_close)
@@ -428,7 +428,7 @@ else:
     print("WARNING: old_info_card_close not found")
 
 # 3d. In SubmissionsView cards, add View and Download buttons right on each card
-old_eval_actions = '''              <div className="ats-eval-actions">
+old_eval_actions = """              <div className="ats-eval-actions">
                 <button className="ats-btn ats-btn-primary ats-btn-sm" onClick={() => setEvalTarget(sub)}>
                   <EditIcon size={13} style={{ marginRight: 4 }} />
                   {sub.status === "pending" ? "Evaluate" : "Re-Evaluate"}
@@ -438,9 +438,9 @@ old_eval_actions = '''              <div className="ats-eval-actions">
                     <CheckIcon size={13} style={{ marginRight: 4 }} /> Publish
                   </button>
                 )}
-              </div>'''
+              </div>"""
 
-new_eval_actions = '''              <div className="ats-eval-actions">
+new_eval_actions = """              <div className="ats-eval-actions">
                 {sub.filename ? (
                   <>
                     <a
@@ -474,7 +474,7 @@ new_eval_actions = '''              <div className="ats-eval-actions">
                     <CheckIcon size={13} style={{ marginRight: 4 }} /> Publish
                   </button>
                 )}
-              </div>'''
+              </div>"""
 
 if old_eval_actions in tsx_code:
     tsx_code = tsx_code.replace(old_eval_actions, new_eval_actions)

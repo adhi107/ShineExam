@@ -1562,3 +1562,194 @@
   border: 1px solid #bfdbfe;
 }
 
+
+/* ── Mobile-First Responsive Styles for Test Series & Results ─────────── */
+@media (max-width: 768px) {
+  .sts-container {
+    padding: 12px 10px calc(90px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .sts-hero {
+    padding: 18px 16px !important;
+    border-radius: 14px !important;
+  }
+
+  .sts-hero-title {
+    font-size: 1.3rem !important;
+  }
+
+  .sts-hero-sub {
+    font-size: 0.82rem !important;
+  }
+
+  .sts-nav-tabs {
+    gap: 4px !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    scrollbar-width: none !important;
+    padding-bottom: 2px !important;
+  }
+
+  .sts-tab {
+    padding: 8px 12px !important;
+    font-size: 0.8rem !important;
+    flex-shrink: 0 !important;
+    white-space: nowrap !important;
+  }
+
+  .sts-series-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+  }
+
+  .sts-series-card {
+    padding: 14px !important;
+    border-radius: 14px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .sts-card-title {
+    font-size: 1.05rem !important;
+  }
+
+  .sts-card-meta-chips {
+    gap: 6px !important;
+  }
+
+  .sts-meta-chip {
+    font-size: 0.72rem !important;
+    padding: 3px 8px !important;
+  }
+
+  .sts-detail-header {
+    padding: 16px 14px !important;
+    border-radius: 14px !important;
+  }
+
+  .sts-papers-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+  }
+
+  .sts-paper-card {
+    padding: 14px !important;
+    border-radius: 14px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .sts-paper-title {
+    font-size: 0.98rem !important;
+  }
+
+  /* Evaluation Results Page Mobile Optimization */
+  .sts-result-modal-box {
+    margin-top: 14px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .sts-result-card {
+    padding: 14px !important;
+    border-radius: 14px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .sts-result-card-header {
+    flex-direction: row !important;
+    align-items: flex-start !important;
+    justify-content: space-between !important;
+    gap: 10px !important;
+  }
+
+  .sts-result-card-title {
+    font-size: 1rem !important;
+    line-height: 1.35 !important;
+  }
+
+  .sts-eval-hero-card {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 14px !important;
+    padding: 16px 14px !important;
+    border-radius: 12px !important;
+  }
+
+  .sts-score-showcase {
+    align-items: center !important;
+    text-align: center !important;
+    width: 100% !important;
+  }
+
+  .sts-score-big {
+    font-size: 2.2rem !important;
+  }
+
+  .sts-eval-meta-details {
+    width: 100% !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+  }
+
+  .sts-eval-meta-row {
+    padding: 8px 10px !important;
+    background: #ffffff !important;
+    border-radius: 8px !important;
+    border: 1px solid #e2e8f0 !important;
+  }
+
+  .sts-eval-annotated-btn {
+    width: 100% !important;
+    justify-content: center !important;
+    text-align: center !important;
+    box-sizing: border-box !important;
+    padding: 10px 14px !important;
+    font-size: 0.85rem !important;
+  }
+
+  .sts-eval-section-card {
+    padding: 14px 12px !important;
+    border-radius: 12px !important;
+    margin-bottom: 14px !important;
+  }
+
+  .sts-eval-card-header h4 {
+    font-size: 0.95rem !important;
+  }
+
+  .sts-eval-card-body {
+    font-size: 0.85rem !important;
+    line-height: 1.55 !important;
+  }
+
+  .sts-criteria-table-wrap {
+    width: 100% !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    border-radius: 8px !important;
+    border: 1px solid #e2e8f0 !important;
+  }
+
+  .sts-criteria-table {
+    min-width: 440px !important;
+    font-size: 0.8rem !important;
+  }
+
+  .sts-criteria-table th,
+  .sts-criteria-table td {
+    padding: 8px 10px !important;
+  }
+
+  .sts-history-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+  }
+
+  .sts-history-card {
+    padding: 14px !important;
+    border-radius: 12px !important;
+  }
+}

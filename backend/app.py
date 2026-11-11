@@ -142,6 +142,12 @@ def create_app() -> Flask:
     app.register_blueprint(admin_videos_bp, url_prefix="/api/admin/videos")
     app.register_blueprint(answerer_videos_bp, url_prefix="/api/answerer/classes")
     app.register_blueprint(answerer_resources_bp, url_prefix="/api/answerer")
+
+    @app.route("/answerer/announcements/<announcement_id>/image", methods=["GET"])
+    @app.route("/admin/announcements/<announcement_id>/image", methods=["GET"])
+    def route_announcement_image_direct(announcement_id):
+        from routes.learning_resources import announcement_image
+        return announcement_image(announcement_id)
     app.register_blueprint(security_bp,    url_prefix="/api/security")
     app.register_blueprint(admin_violations_bp, url_prefix="/api/admin/violations")
     app.register_blueprint(admin_audit_bp,      url_prefix="/api/admin/audit-logs")

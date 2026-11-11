@@ -43,7 +43,7 @@ export function getMediaUrl(url?: string): string {
   const base = getApiBase();
   const rootBase = base.replace(/\/api$/, "");
   let cleanPath = cleanUrl.startsWith("/") ? cleanUrl : `/${cleanUrl}`;
-  if (cleanPath.startsWith("/uploads/")) {
+  if (!cleanPath.startsWith("/api/")) {
     cleanPath = `/api${cleanPath}`;
   }
   return `${rootBase}${cleanPath}`;

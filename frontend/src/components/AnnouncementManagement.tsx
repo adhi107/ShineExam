@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { apiDelete, apiGet, apiPost, apiPostForm } from "../services/api";
+import { apiDelete, apiGet, apiPost, apiPostForm, getMediaUrl } from "../services/api";
 import { normalizeSearchText } from "../utils/filterUtils";
 import ConfirmDialog, { DialogVariant } from "./ConfirmDialog";
 import AlertDialog, { AlertVariant } from "./AlertDialog";
@@ -64,6 +64,20 @@ const AnnouncementManagement: React.FC = () => {
   const [showLink, setShowLink] = useState(false);
   const [showImage, setShowImage] = useState(false);
   const [notice, setNotice] = useState("");
+
+  // View & Edit Announcement States
+  const [viewingAnnouncement, setViewingAnnouncement] = useState<Announcement | null>(null);
+  const [editingAnnouncement, setEditingAnnouncement] = useState<Announcement | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editMessage, setEditMessage] = useState("");
+  const [editLinkUrl, setEditLinkUrl] = useState("");
+  const [editPriority, setEditPriority] = useState("normal");
+  const [editPublishAt, setEditPublishAt] = useState("");
+  const [editExpiresAt, setEditExpiresAt] = useState("");
+  const [editImage, setEditImage] = useState<File | null>(null);
+  const [editRemoveImage, setEditRemoveImage] = useState(false);
+  const [editUploading, setEditUploading] = useState(false);
+  const editImageRef = useRef<HTMLInputElement>(null);
 
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
@@ -226,6 +240,69 @@ const AnnouncementManagement: React.FC = () => {
         message: error?.message || "Announcement assignment could not be saved.",
         variant: "danger"
       });
+    }
+  };
+
+  const openEdit = (item: Announcement) => {
+    setEditingAnnouncement(item);
+    setEditTitle(item.title || "");
+    setEditMessage(item.message || "");
+    setEditLinkUrl(item.linkUrl || "");
+    setEditPriority((item as any).priority || "normal");
+    setEditPublishAt(item.publishAt ? toInputDateTime(item.publishAt) : "");
+    setEditExpiresAt(item.expiresAt ? toInputDateTime(item.expiresAt) : "");
+    setEditImage(null);
+    setEditRemoveImage(false);
+    if (editImageRef.current) editImageRef.current.value = "";
+  };
+
+  const saveEdit = async () => {
+    if (!editingAnnouncement) return;
+    const cleanTitle = editTitle.trim();
+    const cleanMessage = editMessage.trim();
+    if (!cleanTitle || !cleanMessage) {
+      setAlertDialog({
+        isOpen: true,
+        title: "Validation Error",
+        message: "Please fill in both title and message.",
+        variant: "warning"
+      });
+      return;
+    }
+    if (editPublishAt && editExpiresAt && new Date(editExpiresAt) <= new Date(editPublishAt)) {
+      setAlertDialog({
+        isOpen: true,
+        title: "Invalid Dates",
+        message: "Expiration date must be after the publish date.",
+        variant: "warning"
+      });
+      return;
+    }
+    setEditUploading(true);
+    try {
+      const body = new FormData();
+      body.append("title", cleanTitle);
+      body.append("message", cleanMessage);
+      body.append("linkUrl", editLinkUrl.trim());
+      body.append("priority", editPriority);
+      if (editPublishAt) body.append("publishAt", new Date(editPublishAt).toISOString());
+      if (editExpiresAt) body.append("expiresAt", new Date(editExpiresAt).toISOString());
+      if (editImage) body.append("image", editImage);
+      if (editRemoveImage) body.append("removeImage", "true");
+
+      await apiPostForm(`/admin/announcements/${editingAnnouncement.id}`, body);
+      setEditingAnnouncement(null);
+      setNotice("✓ Announcement updated successfully.");
+      await load();
+    } catch (e: any) {
+      setAlertDialog({
+        isOpen: true,
+        title: "Update Error",
+        message: e?.message || "Failed to update announcement.",
+        variant: "danger"
+      });
+    } finally {
+      setEditUploading(false);
     }
   };
 
@@ -499,6 +576,16 @@ const AnnouncementManagement: React.FC = () => {
                     <span className="ann-status-dot" />
                     {state}
                   </span>
+                  {item.imageUrl && (
+                    <span
+                      className="ann-meta-chip ann-img-badge-chip"
+                      onClick={() => setViewingAnnouncement(item)}
+                      title="Click to preview announcement with banner image"
+                      style={{ cursor: "pointer", background: "#f0fdf4", borderColor: "#bbf7d0", color: "#166534" }}
+                    >
+                      🖼️ Attached Banner
+                    </span>
+                  )}
                   {item.publishAt && (
                     <span className="ann-meta-chip">
                       Publish: {new Date(item.publishAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
@@ -523,6 +610,30 @@ const AnnouncementManagement: React.FC = () => {
               </div>
 
               <div className="ann-row-actions">
+                <button
+                  type="button"
+                  className="btn-ann-view"
+                  onClick={() => setViewingAnnouncement(item)}
+                  title="View full announcement details & image"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                  </svg>
+                  View
+                </button>
+                <button
+                  type="button"
+                  className="btn-ann-edit"
+                  onClick={() => openEdit(item)}
+                  title="Edit announcement text, dates & image"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                  </svg>
+                  Edit
+                </button>
                 <button type="button" className="btn-ann-assign" onClick={() => openAssign(item)}>
                   Assign
                 </button>
@@ -694,6 +805,303 @@ const AnnouncementManagement: React.FC = () => {
               </span>
               <button type="button" className="btn-save-assignment" onClick={save}>
                 Assign Announcement
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
+
+      {/* ── View Announcement Modal ────────────────────────────────────── */}
+      {viewingAnnouncement && (
+        <div className="document-modal-backdrop" onMouseDown={() => setViewingAnnouncement(null)}>
+          <div className="document-modal ann-preview-modal" onMouseDown={e => e.stopPropagation()}>
+            <header>
+              <div>
+                <span>ANNOUNCEMENT DETAILS & PREVIEW</span>
+                <h2>{viewingAnnouncement.title}</h2>
+              </div>
+              <button type="button" onClick={() => setViewingAnnouncement(null)} aria-label="Close modal">✕</button>
+            </header>
+
+            <div className="ann-preview-modal-body">
+              {viewingAnnouncement.imageUrl && (
+                <div className="ann-preview-banner-box">
+                  <img
+                    src={getMediaUrl(viewingAnnouncement.imageUrl)}
+                    alt={viewingAnnouncement.title}
+                    className="ann-preview-banner-img"
+                  />
+                  <div className="ann-preview-banner-actions">
+                    <a
+                      href={getMediaUrl(viewingAnnouncement.imageUrl)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ann-preview-full-link"
+                    >
+                      Open Full Image ↗
+                    </a>
+                  </div>
+                </div>
+              )}
+
+              <div className="ann-preview-meta-bar">
+                <span className={`ann-status-chip ${announcementState(viewingAnnouncement)}`}>
+                  <span className="ann-status-dot" />
+                  {announcementState(viewingAnnouncement)}
+                </span>
+                {viewingAnnouncement.publishAt && (
+                  <span className="ann-meta-chip">
+                    <strong>Published:</strong> {new Date(viewingAnnouncement.publishAt).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                  </span>
+                )}
+                {viewingAnnouncement.expiresAt && (
+                  <span className="ann-meta-chip">
+                    <strong>Expires:</strong> {new Date(viewingAnnouncement.expiresAt).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                  </span>
+                )}
+              </div>
+
+              <div className="ann-preview-message-card">
+                <h4>Announcement Message</h4>
+                <p className="ann-preview-message-text">{viewingAnnouncement.message}</p>
+              </div>
+
+              {viewingAnnouncement.linkUrl && (
+                <div className="ann-preview-link-card">
+                  <strong>Attached Action Link:</strong>
+                  <a href={viewingAnnouncement.linkUrl} target="_blank" rel="noreferrer" className="ann-preview-link-url">
+                    {viewingAnnouncement.linkUrl} <span>↗</span>
+                  </a>
+                </div>
+              )}
+
+              <div className="ann-preview-assignments-card">
+                <div className="ann-preview-assignments-header">
+                  <h4>Target Audience ({viewingAnnouncement.assignedCount} Candidates)</h4>
+                  <span className="ann-target-badge">
+                    {viewingAnnouncement.assignedCount === 0 ? "Global Notice (All Students)" : "Targeted Assignments"}
+                  </span>
+                </div>
+                {viewingAnnouncement.assignedCount > 0 && viewingAnnouncement.assignedUserIds && viewingAnnouncement.assignedUserIds.length > 0 ? (
+                  <div className="ann-preview-students-chips">
+                    {viewingAnnouncement.assignedUserIds.slice(0, 30).map(uid => {
+                      const s = students.find(std => std.userId === uid);
+                      return (
+                        <span key={uid} className="ann-student-pill">
+                          <strong>{s ? s.name : uid}</strong>
+                          {s?.batch && <small> ({s.batch})</small>}
+                        </span>
+                      );
+                    })}
+                    {viewingAnnouncement.assignedUserIds.length > 30 && (
+                      <span className="ann-student-pill-more">
+                        +{viewingAnnouncement.assignedUserIds.length - 30} more students
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <p className="ann-preview-unassigned-note">
+                    Notice has not been assigned to specific students — it is published globally for all students.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <footer>
+              <button
+                type="button"
+                className="btn-ann-reset"
+                onClick={() => setViewingAnnouncement(null)}
+              >
+                Close
+              </button>
+              <div style={{ display: "flex", gap: "10px" }}>
+                <button
+                  type="button"
+                  className="btn-ann-assign"
+                  onClick={() => {
+                    const target = viewingAnnouncement;
+                    setViewingAnnouncement(null);
+                    openAssign(target);
+                  }}
+                >
+                  Manage Assignments
+                </button>
+                <button
+                  type="button"
+                  className="btn-ann-edit"
+                  style={{ background: "#2563eb", borderColor: "#2563eb", color: "#ffffff" }}
+                  onClick={() => {
+                    const target = viewingAnnouncement;
+                    setViewingAnnouncement(null);
+                    openEdit(target);
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                  </svg>
+                  Edit Announcement
+                </button>
+              </div>
+            </footer>
+          </div>
+        </div>
+      )}
+
+      {/* ── Edit Announcement Modal ─────────────────────────────────────── */}
+      {editingAnnouncement && (
+        <div className="document-modal-backdrop" onMouseDown={() => setEditingAnnouncement(null)}>
+          <div className="document-modal ann-edit-modal" onMouseDown={e => e.stopPropagation()}>
+            <header>
+              <div>
+                <span>EDIT ANNOUNCEMENT</span>
+                <h2>Update Broadcast Details</h2>
+              </div>
+              <button type="button" onClick={() => setEditingAnnouncement(null)} aria-label="Close modal">✕</button>
+            </header>
+
+            <div className="ann-edit-modal-body">
+              <div className="ann-form-group">
+                <label>Announcement Title <span className="ann-req-star">*</span></label>
+                <input
+                  type="text"
+                  className="ann-title-input"
+                  value={editTitle}
+                  onChange={e => setEditTitle(e.target.value)}
+                  placeholder="e.g. Schedule Update, Test Series Release"
+                  required
+                />
+              </div>
+
+              <div className="ann-form-group">
+                <label>Broadcast Message <span className="ann-req-star">*</span></label>
+                <textarea
+                  className="ann-message-input"
+                  rows={5}
+                  value={editMessage}
+                  onChange={e => setEditMessage(e.target.value)}
+                  placeholder="Detailed text of the announcement..."
+                  required
+                />
+              </div>
+
+              <div className="ann-form-group">
+                <label>External Action Link (Optional)</label>
+                <input
+                  type="url"
+                  className="ann-link-input"
+                  value={editLinkUrl}
+                  onChange={e => setEditLinkUrl(e.target.value)}
+                  placeholder="https://example.com/details"
+                />
+              </div>
+
+              {/* Banner Image Management */}
+              <div className="ann-form-group">
+                <label>Announcement Banner Image</label>
+                {editingAnnouncement.imageUrl && !editRemoveImage && (
+                  <div className="ann-edit-current-image">
+                    <img src={getMediaUrl(editingAnnouncement.imageUrl)} alt="Current Banner" />
+                    <div className="ann-edit-img-meta">
+                      <span>Attached image is active</span>
+                      <button
+                        type="button"
+                        className="btn-ann-remove-file"
+                        onClick={() => setEditRemoveImage(true)}
+                        title="Remove this image"
+                      >
+                        ✕ Remove Image
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {editRemoveImage && (
+                  <div className="ann-edit-img-removed-notice">
+                    <span>⚠️ Existing image will be permanently removed upon saving.</span>
+                    <button type="button" onClick={() => setEditRemoveImage(false)}>Undo</button>
+                  </div>
+                )}
+
+                <div className="ann-image-picker-box" style={{ marginTop: 8 }}>
+                  <input
+                    ref={editImageRef}
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.webp"
+                    style={{ display: "none" }}
+                    onChange={e => {
+                      setEditImage(e.target.files?.[0] || null);
+                      if (e.target.files?.[0]) setEditRemoveImage(false);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-ann-browse"
+                    onClick={() => editImageRef.current?.click()}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                      <polyline points="17 8 12 3 7 8"/>
+                      <line x1="12" y1="3" x2="12" y2="15"/>
+                    </svg>
+                    {editingAnnouncement.imageUrl ? "Upload Replacement Image" : "Choose Image File"}
+                  </button>
+                  <span className="ann-chosen-image-name">{editImage ? editImage.name : "Select PNG, JPG or WEBP image"}</span>
+                  {editImage && (
+                    <button
+                      type="button"
+                      className="btn-ann-remove-file"
+                      onClick={() => {
+                        setEditImage(null);
+                        if (editImageRef.current) editImageRef.current.value = "";
+                      }}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="ann-schedule-action-row" style={{ marginTop: 12 }}>
+                <div className="ann-form-group">
+                  <label>Publish From</label>
+                  <input
+                    type="datetime-local"
+                    value={editPublishAt}
+                    onChange={e => setEditPublishAt(e.target.value)}
+                  />
+                  <small className="help-text">Leave empty for immediate publish</small>
+                </div>
+
+                <div className="ann-form-group">
+                  <label>Expire On</label>
+                  <input
+                    type="datetime-local"
+                    value={editExpiresAt}
+                    onChange={e => setEditExpiresAt(e.target.value)}
+                  />
+                  <small className="help-text">Optional unpublish end date</small>
+                </div>
+              </div>
+            </div>
+
+            <footer>
+              <button
+                type="button"
+                className="btn-ann-reset"
+                onClick={() => setEditingAnnouncement(null)}
+                disabled={editUploading}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-save-assignment"
+                onClick={saveEdit}
+                disabled={editUploading || !editTitle.trim() || !editMessage.trim()}
+              >
+                {editUploading ? "Saving Changes…" : "Save Changes"}
               </button>
             </footer>
           </div>

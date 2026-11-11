@@ -568,27 +568,38 @@
 }
 
 
-/* Header Action Buttons */
+/* Header Action Buttons (Uniform, Symmetric & Even Sizing) */
 .students-page-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
-.students-page-actions .manage-batches-btn {
-  padding: 12px 18px;
-  border: 1.5px solid #2563eb;
-  border-radius: 8px;
-  background: #f0f7ff;
-  color: #1d4ed8;
+.students-page-actions .manage-batches-btn,
+.students-page-actions .bulk-import-btn,
+.students-page-actions .add-student-btn {
+  height: 44px;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 16px;
+  border-radius: 10px;
   font-weight: 700;
   font-size: 13px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: all 0.18s ease;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   font-family: inherit;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.students-page-actions .manage-batches-btn {
+  border: 1.5px solid #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
   box-shadow: 0 2px 6px rgba(37, 99, 235, 0.08);
 }
 
@@ -609,6 +620,7 @@
   border-radius: 12px;
   border: 1px solid #bfdbfe;
   transition: all 0.2s ease;
+  line-height: 1.2;
 }
 
 .students-page-actions .manage-batches-btn:hover .header-batch-count {
@@ -618,43 +630,32 @@
 }
 
 .students-page-actions .bulk-import-btn {
-  padding: 12px 18px;
-  border: 1px solid #1e3a8a;
-  border-radius: 8px;
-  background: #f0f4ff;
-  color: #1e3a8a;
-  font-weight: 700;
-  font-size: 13px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-family: inherit;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
 }
 
 .students-page-actions .bulk-import-btn:hover {
-  background: #1e3a8a;
-  color: #ffffff;
-  box-shadow: 0 4px 12px rgba(30, 58, 138, 0.2);
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f172a;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
 }
 
 .students-page-actions .add-student-btn {
-  padding: 12px 18px;
-  border: 0;
-  border-radius: 8px;
-  background: #0b2f6b;
-  color: #fff;
-  font-weight: 700;
-  font-size: 13px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  font-family: inherit;
+  border: 1.5px solid #0f2c59;
+  background: #0f2c59;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 44, 89, 0.2);
 }
 
 .students-page-actions .add-student-btn:hover {
-  background: #14408c;
-  box-shadow: 0 4px 12px rgba(11, 47, 107, 0.25);
+  background: #1a3f7a;
+  border-color: #1a3f7a;
+  box-shadow: 0 4px 14px rgba(15, 44, 89, 0.3);
+  transform: translateY(-1px);
 }
 
 /* Bulk Modal Styling */
@@ -2049,3 +2050,509 @@
 
 
 
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   MOBILE RESPONSIVENESS & EVEN BUTTON SIZING FIXES
+   (Bulk Import Modal, Batch Manager Modal & Header Actions)
+   ───────────────────────────────────────────────────────────────────────────── */
+
+/* Even Action Buttons Grid on Tablet / Mobile */
+@media (max-width: 768px) {
+  .students-page-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .students-page-actions .manage-batches-btn,
+  .students-page-actions .bulk-import-btn,
+  .students-page-actions .add-student-btn {
+    flex: 1 1 calc(50% - 8px);
+    height: 44px;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
+}
+
+@media (max-width: 520px) {
+  .students-page-actions {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    gap: 8px;
+  }
+  .students-page-actions .manage-batches-btn,
+  .students-page-actions .bulk-import-btn,
+  .students-page-actions .add-student-btn {
+    width: 100%;
+    flex: none;
+    height: 44px;
+    min-height: 44px;
+    font-size: 13px;
+    justify-content: center;
+  }
+}
+
+/* Mobile Modal Sizing & Edge Bleed Fixes */
+@media (max-width: 640px) {
+  .student-modal-backdrop {
+    padding: 8px !important;
+    align-items: center !important;
+  }
+
+  .student-modal,
+  .student-modal.bulk-modal,
+  .student-modal.batch-manager-modal {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    border-radius: 16px !important;
+    max-height: 94vh !important;
+    box-sizing: border-box !important;
+  }
+
+  .student-modal header {
+    padding: 14px 16px !important;
+  }
+
+  .student-modal header h2 {
+    font-size: 16px !important;
+    line-height: 1.3 !important;
+    margin: 2px 0 0 !important;
+  }
+
+  .student-modal footer {
+    padding: 12px 16px !important;
+    display: flex !important;
+    flex-direction: row !important;
+    gap: 8px !important;
+    justify-content: stretch !important;
+  }
+
+  .student-modal footer button {
+    flex: 1 !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    font-size: 13px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin: 0 !important;
+  }
+
+  /* Bulk Excel Upload Modal Fixes */
+  .bulk-modal-body {
+    padding: 14px 14px 18px !important;
+    gap: 14px !important;
+  }
+
+  .template-banner {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 12px !important;
+    padding: 14px 12px !important;
+  }
+
+  .template-info {
+    width: 100% !important;
+  }
+
+  .template-actions {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    gap: 8px !important;
+  }
+
+  .template-btn {
+    width: 100% !important;
+    text-align: center !important;
+    padding: 10px 14px !important;
+    font-size: 12.5px !important;
+    white-space: normal !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    border-radius: 8px !important;
+  }
+
+  .bulk-dropzone {
+    padding: 24px 16px !important;
+  }
+
+  /* Batch & Cohort Manager Modal Fixes */
+  .batch-manager-body {
+    padding: 14px 12px 18px !important;
+    max-height: calc(94vh - 120px) !important;
+    gap: 16px !important;
+  }
+
+  .batch-create-box {
+    padding: 14px 12px !important;
+    border-radius: 12px !important;
+  }
+
+  .batch-create-form-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+    margin-top: 10px !important;
+  }
+
+  .batch-form-field {
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .batch-form-field input,
+  .batch-form-field select {
+    width: 100% !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    box-sizing: border-box !important;
+  }
+
+  .batch-create-actions-row {
+    margin-top: 12px !important;
+  }
+
+  .btn-create-batch-action {
+    width: 100% !important;
+    height: 44px !important;
+    min-height: 44px !important;
+    font-size: 13.5px !important;
+    justify-content: center !important;
+    text-align: center !important;
+    display: flex !important;
+    align-items: center !important;
+  }
+
+  .batch-card-top {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 6px !important;
+  }
+
+  .batch-counts-group {
+    display: flex !important;
+    gap: 6px !important;
+    flex-wrap: wrap !important;
+  }
+
+  .batch-card-actions {
+    display: flex !important;
+    gap: 8px !important;
+    flex-direction: row !important;
+  }
+
+  .btn-batch-filter-action,
+  .btn-batch-assign-action {
+    flex: 1 !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 12px !important;
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   MOBILE RESPONSIVE MODAL FIXES (Bulk Upload & Batch Governance)
+   ───────────────────────────────────────────────────────────────────────────── */
+
+@media (max-width: 640px) {
+  .student-modal-backdrop {
+    padding: 10px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+
+  .student-modal,
+  .student-modal.bulk-modal,
+  .batch-manager-modal {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    max-height: 94vh !important;
+    border-radius: 16px !important;
+    overflow-x: hidden !important;
+    box-sizing: border-box !important;
+  }
+
+  .student-modal header {
+    padding: 14px 16px !important;
+  }
+
+  .student-modal header h2 {
+    font-size: 16px !important;
+    line-height: 1.3 !important;
+    word-break: break-word;
+  }
+
+  .student-modal header span {
+    font-size: 10.5px !important;
+  }
+
+  /* Bulk Upload Modal Mobile Fixes */
+  .bulk-modal-body {
+    padding: 14px 14px !important;
+    gap: 14px !important;
+    overflow-x: hidden !important;
+  }
+
+  .template-banner {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 12px !important;
+    padding: 14px 12px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .template-info {
+    width: 100% !important;
+  }
+
+  .template-info strong {
+    font-size: 13.5px !important;
+  }
+
+  .template-info p {
+    font-size: 12px !important;
+    line-height: 1.4 !important;
+  }
+
+  .template-actions {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    gap: 8px !important;
+  }
+
+  .template-btn {
+    width: 100% !important;
+    height: 42px !important;
+    padding: 0 12px !important;
+    font-size: 12.5px !important;
+    font-weight: 700 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    box-sizing: border-box !important;
+    text-align: center !important;
+  }
+
+  .bulk-dropzone {
+    padding: 24px 14px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .dropzone-title {
+    font-size: 13.5px !important;
+  }
+
+  .dropzone-sub {
+    font-size: 11.5px !important;
+  }
+
+  /* Batch Management Modal Mobile Fixes */
+  .batch-manager-body {
+    padding: 14px 12px !important;
+    gap: 16px !important;
+    max-height: calc(94vh - 120px) !important;
+    overflow-x: hidden !important;
+  }
+
+  .batch-create-box {
+    padding: 14px 12px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .batch-create-form-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .batch-form-field {
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .batch-form-field input,
+  .batch-form-field select {
+    width: 100% !important;
+    box-sizing: border-box !important;
+    height: 42px !important;
+    font-size: 13px !important;
+  }
+
+  .btn-create-batch-action {
+    width: 100% !important;
+    height: 44px !important;
+    font-size: 13px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+
+  .batch-card-item {
+    padding: 12px 14px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .batch-card-top {
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+
+  .batch-card-actions {
+    display: flex !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
+
+  .btn-batch-filter-action,
+  .btn-batch-assign-action {
+    flex: 1 !important;
+    height: 38px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 12px !important;
+    padding: 0 8px !important;
+    box-sizing: border-box !important;
+  }
+
+  .student-modal footer {
+    padding: 12px 16px !important;
+    display: flex !important;
+    gap: 10px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .student-modal footer button {
+    flex: 1 !important;
+    height: 42px !important;
+    font-size: 13px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+
+  /* Header action buttons on mobile */
+  .students-page-actions {
+    width: 100% !important;
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 8px !important;
+  }
+
+  .students-page-actions .add-student-btn {
+    grid-column: 1 / -1 !important;
+  }
+
+  .students-page-actions .manage-batches-btn,
+  .students-page-actions .bulk-import-btn,
+  .students-page-actions .add-student-btn {
+    width: 100% !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    font-size: 12px !important;
+    padding: 0 10px !important;
+    justify-content: center !important;
+  }
+}
+
+/* ── Batch Custom Select (Mobile-Contained, No Overflow) ────────────────── */
+.batch-custom-select-container {
+  position: relative;
+  width: 100%;
+}
+
+.batch-custom-select-trigger {
+  width: 100%;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  font-size: 13px;
+  font-family: inherit;
+  color: #0f172a;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: left;
+}
+
+.batch-custom-select-trigger.open,
+.batch-custom-select-trigger:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.batch-select-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+
+.batch-custom-select-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  width: 100%;
+  max-width: 100%;
+  max-height: 200px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.15);
+  z-index: 100;
+  box-sizing: border-box;
+  padding: 4px;
+  animation: batchSelectFadeIn 0.15s ease-out;
+}
+
+@keyframes batchSelectFadeIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.batch-custom-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: #334155;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.batch-custom-select-option:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.batch-custom-select-option.selected {
+  background: #eff6ff;
+  color: #2563eb;
+  font-weight: 700;
+}

@@ -437,3 +437,4 @@ with open(dash_path, "w", encoding="utf-8") as f:
     f.write(dash_code)
 
 print("\nAll patches applied successfully!")
+

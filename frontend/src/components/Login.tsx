@@ -136,7 +136,7 @@ const Login: React.FC<LoginProps> = ({ onLogin, defaultRole = 'answerer' }) => {
         setAlertState({
           isOpen: true,
           title: "Invalid Credentials",
-          message: msg || "Please check your User ID and password and try again. Ensure the correct role (Test Taker vs Admin) is selected.",
+          message: msg || "Please check your User ID and password and try again. Ensure the correct role (Student vs Admin) is selected.",
           variant: "warning",
           icon: "⚠️",
           buttonText: "Try Again",
@@ -247,7 +247,7 @@ const Login: React.FC<LoginProps> = ({ onLogin, defaultRole = 'answerer' }) => {
               onClick={() => setSelectedRole("answerer")}
               type="button"
             >
-              <span className="role-label">Test Taker</span>
+              <span className="role-label">Student</span>
             </button>
             <button
               className={`role-btn ${selectedRole === "admin" ? "active" : ""}`}

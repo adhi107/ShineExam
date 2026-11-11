@@ -94,8 +94,8 @@ def login():
                 role_label = "Administrator"
                 tab_target = "Admin"
             else:
-                role_label = "Test Taker"
-                tab_target = "Test Taker"
+                role_label = "Student"
+                tab_target = "Student"
             audit_log("LOGIN_FAILED", user_id=userId, details={"reason": "role_mismatch", "selectedRole": role, "actualRole": actual_role}, severity="warning")
             return jsonify({
                 "error": f"Role mismatch: This account is registered as {role_label}. Please switch to the {tab_target} tab."
