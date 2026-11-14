@@ -538,6 +538,13 @@ def list_candidate_classes():
         category = request.args.get("category", "").strip()
         search = request.args.get("search", "").strip()
 
+        if not user_id:
+            return jsonify({
+                "classes": [],
+                "categories": ["General"],
+                "totalCount": 0,
+            })
+
         user_doc = None
         if user_id:
             user_doc = db.users.find_one({
@@ -547,33 +554,52 @@ def list_candidate_classes():
         tenant_id = get_request_tenant_id(user_doc)
         tenant_filter = build_tenant_filter(tenant_id)
 
-        user_identifiers = [user_id] if user_id else []
+        user_identifiers = [user_id]
+        user_batches = []
         if user_doc:
             if user_doc.get("userId"):
                 user_identifiers.append(str(user_doc.get("userId")).strip())
             if user_doc.get("naxUnid"):
                 user_identifiers.append(str(user_doc.get("naxUnid")).strip())
             if user_doc.get("batch"):
-                user_identifiers.append(str(user_doc.get("batch")).strip())
+                b = str(user_doc.get("batch")).strip()
+                if b:
+                    user_identifiers.append(b)
+                    user_batches.append(b)
             if user_doc.get("batches") and isinstance(user_doc.get("batches"), list):
-                user_identifiers.extend([str(b).strip() for b in user_doc.get("batches") if str(b).strip()])
+                for b_item in user_doc.get("batches"):
+                    b_str = str(b_item).strip()
+                    if b_str:
+                        user_identifiers.append(b_str)
+                        user_batches.append(b_str)
 
-        or_conditions = [
-            {"assignedTo": "all"},
-            {"assignedTo": "All"},
-            {"assignedTo": None},
-            {"assignedTo": ""},
-            {"assignedTo": []},
-            {"assignedTo": {"$exists": False}},
-        ]
+        assignment_clauses = []
         for uid in set(user_identifiers):
             if uid:
-                or_conditions.append({"assignedTo": uid})
-                or_conditions.append({"assignedTo": {"$in": [uid]}})
+                assignment_clauses.append({"assignedTo": uid})
+                assignment_clauses.append({"assignedTo": {"$in": [uid]}})
+                assignment_clauses.append({"assignedStudentIds": uid})
+                assignment_clauses.append({"assignedStudentIds": {"$in": [uid]}})
+                assignment_clauses.append({"assignedUsers": uid})
+                assignment_clauses.append({"assignedUsers": {"$in": [uid]}})
+
+        for b in set(user_batches):
+            if b:
+                assignment_clauses.append({"assignedTo": b})
+                assignment_clauses.append({"assignedTo": {"$in": [b]}})
+                assignment_clauses.append({"assignedBatches": b})
+                assignment_clauses.append({"assignedBatches": {"$in": [b]}})
+
+        if not assignment_clauses:
+            return jsonify({
+                "classes": [],
+                "categories": ["General"],
+                "totalCount": 0,
+            })
 
         query = {
             **tenant_filter,
-            "$or": or_conditions
+            "$or": assignment_clauses
         }
 
         if category and category.lower() != "all":

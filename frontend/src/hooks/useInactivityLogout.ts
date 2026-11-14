@@ -19,9 +19,13 @@ export function useInactivityLogout({ onLogout, isLoggedIn }: InactivityOptions)
   const idleMinutesRef = useRef<number>(15);
   const enabledRef = useRef<boolean>(true);
 
-  // Fetch active system auto-logout configuration
+  // Fetch active tenant-specific auto-logout configuration
   useEffect(() => {
-    fetch(`${API_BASE}/public/security/config`)
+    const activeTenantId = (typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem('activeTenantId') || sessionStorage.getItem('tenantId')) : null) || 'default';
+    const headers: Record<string, string> = {};
+    if (activeTenantId) headers['X-Tenant-Id'] = activeTenantId;
+
+    fetch(`${API_BASE}/public/security/config?tenantId=${encodeURIComponent(activeTenantId)}`, { headers })
       .then((res) => res.json())
       .then((data) => {
         if (typeof data.autoLogoutMinutes === 'number') {
@@ -34,7 +38,7 @@ export function useInactivityLogout({ onLogout, isLoggedIn }: InactivityOptions)
       .catch(() => {
         // Fallback default 15 minutes
       });
-  }, []);
+  }, [isLoggedIn]);
 
   const resetTimer = useCallback(() => {
     if (timeoutRef.current) {

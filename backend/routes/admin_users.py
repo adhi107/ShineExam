@@ -459,6 +459,62 @@ def update_user(user_id: str):
 
     allowed = ["name", "email", "courseStream", "batch", "rollNumber", "mobile", "section", "gender", "notes"]
     updates = {k: str(payload[k]).strip() for k in allowed if k in payload and payload[k] is not None}
+    
+    # Handle username / userId update with cascading updates across collections
+    new_user_id = str(payload.get("userId") or "").strip()
+    old_user_id = str(user.get("userId") or "").strip()
+    old_nax_unid = str(user.get("naxUnid") or "").strip()
+
+    if new_user_id and new_user_id != old_user_id:
+        if len(new_user_id) < 2:
+            return jsonify({"error": "Username must be at least 2 characters long."}), 400
+        conflict = db.users.find_one({
+            "$or": [{"userId": new_user_id}, {"naxUnid": new_user_id}],
+            "_id": {"$ne": user["_id"]}
+        })
+        if conflict:
+            return jsonify({"error": f"Username '{new_user_id}' is already registered to another candidate."}), 409
+
+        updates["userId"] = new_user_id
+        updates["naxUnid"] = new_user_id
+
+        old_ids = list(set([uid for uid in [old_user_id, old_nax_unid] if uid]))
+        if old_ids:
+            for col_name in [
+                "exam_assignments", "attempts", "results", "series_assignments",
+                "series_attempts", "security_violations", "audit_logs",
+                "security_sessions", "bookmarks", "document_assignments",
+                "announcement_assignments", "notification_reads", "notification_clears",
+                "student_registrations", "student_exam_enrollments",
+                "student_optional_subjects", "optional_subject_history",
+                "video_views", "current_affair_quiz_attempts",
+                "current_affair_bookmarks", "current_affair_notes"
+            ]:
+                try:
+                    db[col_name].update_many({"userId": {"$in": old_ids}}, {"$set": {"userId": new_user_id}})
+                except Exception:
+                    pass
+
+            try:
+                db.exams.update_many({"assignedStudentIds": {"$in": old_ids}}, {"$pull": {"assignedStudentIds": {"$in": old_ids}}})
+                db.exams.update_many({"assignedStudentIds": {"$in": old_ids}}, {"$addToSet": {"assignedStudentIds": new_user_id}})
+            except Exception:
+                pass
+
+            try:
+                db.test_series.update_many({"assignedStudentIds": {"$in": old_ids}}, {"$pull": {"assignedStudentIds": {"$in": old_ids}}})
+                db.test_series.update_many({"assignedStudentIds": {"$in": old_ids}}, {"$addToSet": {"assignedStudentIds": new_user_id}})
+            except Exception:
+                pass
+
+            try:
+                from utils.cache import invalidate_user_cache
+                for uid in old_ids:
+                    invalidate_user_cache(uid)
+                invalidate_user_cache(new_user_id)
+            except Exception:
+                pass
+
     if "validUntil" in payload:
         try:
             updates["validUntil"] = _parse_valid_until(payload.get("validUntil"))

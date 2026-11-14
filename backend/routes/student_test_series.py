@@ -51,39 +51,28 @@ def _get_user_courses(db, user_id: str):
 
 
 def _series_accessible(series, user_assigned_ids: set, user_course_types: list, user_doc: dict = None) -> bool:
-    """Check if the series is accessible to this student (assigned, open to all, batch, or course-type match)."""
-    # 1. Directly assigned
+    """Check if the series is accessible to this student (assigned, batch, or student match)."""
+    # 1. Directly assigned via series_assignments
     if str(series.get("_id")) in user_assigned_ids:
         return True
 
-    # 2. Open to all students
-    assigned_to = series.get("assignedTo", "all")
-    if assigned_to in ("all", "All", None, "", []):
-        return True
-
-    # 3. User identifiers or batches
+    # 2. Check if student or student's batch is explicitly assigned in the series document
     if user_doc:
         uid = str(user_doc.get("userId", "")).strip()
         nax = str(user_doc.get("naxUnid", "")).strip()
+        user_ids = [u for u in [uid, nax] if u]
         batch = str(user_doc.get("batch", "")).strip()
         batches = [str(b).strip() for b in user_doc.get("batches", []) if str(b).strip()]
+        if batch and batch not in batches:
+            batches.append(batch)
 
         assigned_students = series.get("assignedStudentIds") or series.get("assignedUsers") or []
-        if isinstance(assigned_students, list) and (uid in assigned_students or nax in assigned_students):
+        if isinstance(assigned_students, list) and any(u in assigned_students for u in user_ids):
             return True
 
         assigned_batches = series.get("assignedBatches") or []
-        if isinstance(assigned_batches, list) and (batch in assigned_batches or any(b in assigned_batches for b in batches)):
+        if isinstance(assigned_batches, list) and any(b in assigned_batches for b in batches):
             return True
-
-    # 4. Course types match
-    series_course_types = series.get("courseTypes", [])
-    if series_course_types and user_course_types:
-        if any(ct in series_course_types for ct in user_course_types):
-            return True
-
-    if not series_course_types and not series.get("assignedStudentIds"):
-        return True
 
     return False
 

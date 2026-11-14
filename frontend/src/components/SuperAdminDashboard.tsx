@@ -149,6 +149,7 @@ interface OrgItem {
   allowedMaxCandidates?: number;
   allowedMaxExams?: number;
   features?: Partial<TenantFeatures>;
+  enabledModules?: Record<string, boolean>;
   permissions?: Partial<TenantPermissions>;
   securityPolicy?: Partial<TenantSecurityPolicy>;
   adminsCount?: number;
@@ -351,6 +352,100 @@ const DEFAULT_SECURITY_POLICY: TenantSecurityPolicy = {
   maxConcurrentSessions: 1,
   sessionTimeoutMinutes: 60,
 };
+
+const DEFAULT_ORG_MODULES: Record<string, boolean> = {
+  testSeries: true,
+  onlineExams: true,
+  videoClasses: true,
+  currentAffairs: true,
+  pyqBank: true,
+  learningDocuments: true,
+  performanceAnalytics: true,
+  announcements: true,
+  aiQuestionGenerator: true,
+  essayEvaluation: true,
+};
+
+interface PlatformModuleDefinition {
+  key: string;
+  name: string;
+  category: string;
+  description: string;
+  badge: string;
+}
+
+const PLATFORM_MODULES: PlatformModuleDefinition[] = [
+  {
+    key: "testSeries",
+    name: "Test Series & Descriptive Tests",
+    category: "Exams & Mock Tests",
+    description: "Mock test series bundles, descriptive test submissions, candidate answer sheet uploads, and batch assignments.",
+    badge: "Core Exam",
+  },
+  {
+    key: "onlineExams",
+    name: "Online Objective Exams",
+    category: "Exams & Mock Tests",
+    description: "Real-time CBT examination hall, timer management, objective question attempts, automated auto-submission and scoring.",
+    badge: "Core Exam",
+  },
+  {
+    key: "videoClasses",
+    name: "Video Classes & Live Lectures",
+    category: "LMS & Learning",
+    description: "Course video player, topic lectures, recorded classes, playback tracking, and batch-specific lecture permissions.",
+    badge: "LMS Module",
+  },
+  {
+    key: "currentAffairs",
+    name: "Current Affairs & Daily Digest",
+    category: "LMS & Learning",
+    description: "Daily news digests, monthly GK compilations, current affairs practice quizzes, and category tagging.",
+    badge: "Content",
+  },
+  {
+    key: "pyqBank",
+    name: "Previous Year Questions (PYQ)",
+    category: "Question Bank",
+    description: "Year-wise archive papers, solved past question repository, answer explanations, and subject-wise filtering.",
+    badge: "Content",
+  },
+  {
+    key: "learningDocuments",
+    name: "Study Documents & Notes",
+    category: "LMS & Learning",
+    description: "PDF curriculum distribution, study materials, downloadable revision notes, and syllabus guides.",
+    badge: "LMS Module",
+  },
+  {
+    key: "performanceAnalytics",
+    name: "Performance Analytics & Heatmaps",
+    category: "Analytics",
+    description: "Candidate scorecards, section-wise strength & weakness analysis, study activity heatmap, and progress reports.",
+    badge: "Analytics",
+  },
+  {
+    key: "announcements",
+    name: "Candidate Notices & Announcements",
+    category: "Communication",
+    description: "Campus bulletin board, urgent exam alerts, schedule notifications, and target batch announcements.",
+    badge: "Alerts",
+  },
+  {
+    key: "aiQuestionGenerator",
+    name: "AI Question Generator & Synthesizer",
+    category: "Question Bank",
+    description: "Automated MCQ creation using Gemini AI, distractor generator, passage generator, and syllabus question creator.",
+    badge: "AI Powered",
+  },
+  {
+    key: "essayEvaluation",
+    name: "AI Essay & Descriptive Evaluation",
+    category: "Exams & Mock Tests",
+    description: "Automated grammar, relevance, argument depth scoring, and rubrics feedback for descriptive answers.",
+    badge: "AI Powered",
+  },
+];
 
 const DEFAULT_GLOBAL_TEMPLATES: GlobalExamTemplate[] = [
   {
@@ -946,6 +1041,61 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
       loadDashboardData();
     } catch (err: any) {
       showToast(err.message || "Failed to update feature");
+    }
+  };
+
+  const handleToggleTenantModule = async (moduleKey: string) => {
+    if (!activeAccessOrg) return;
+    const currentModules = {
+      ...DEFAULT_ORG_MODULES,
+      ...(activeAccessOrg.enabledModules || {}),
+    };
+    const nextVal = currentModules[moduleKey] === false ? true : false;
+    const updatedModules = { ...currentModules, [moduleKey]: nextVal };
+
+    // Optimistically update local state so UI reflects change immediately
+    setOrganizations((prev) =>
+      prev.map((org) =>
+        org.tenantId === activeAccessOrg.tenantId
+          ? { ...org, enabledModules: updatedModules }
+          : org
+      )
+    );
+
+    const targetTenantId = encodeURIComponent(activeAccessOrg.tenantId || activeAccessOrg.id || "");
+    const targetOrgId = encodeURIComponent(activeAccessOrg.id || activeAccessOrg.tenantId || "");
+
+    try {
+      await apiPut(`/super-admin/tenants/${targetTenantId}/modules`, {
+        modules: updatedModules,
+      });
+      showToast(
+        `Module '${moduleKey}' is now ${nextVal ? "ENABLED" : "DISABLED"} for ${activeAccessOrg.name}`
+      );
+      loadDashboardData();
+    } catch (err: any) {
+      try {
+        await apiPut(`/super-admin/access-controls/${targetTenantId}`, {
+          enabledModules: updatedModules,
+        });
+        showToast(
+          `Module '${moduleKey}' is now ${nextVal ? "ENABLED" : "DISABLED"} for ${activeAccessOrg.name}`
+        );
+        loadDashboardData();
+      } catch (err2: any) {
+        try {
+          await apiPut(`/super-admin/organizations/${targetOrgId}`, {
+            enabledModules: updatedModules,
+          });
+          showToast(
+            `Module '${moduleKey}' is now ${nextVal ? "ENABLED" : "DISABLED"} for ${activeAccessOrg.name}`
+          );
+          loadDashboardData();
+        } catch (err3: any) {
+          showToast(err3.message || "Failed to update module");
+          loadDashboardData();
+        }
+      }
     }
   };
 
@@ -2965,6 +3115,81 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
                   >
                     Strict Lockdown
                   </button>
+                </div>
+              </div>
+
+              {/* ── Organization Module Governance (Super Admin On/Off Per Tenant) ── */}
+              <div className="tenant-module-governance-section">
+                <div className="module-governance-header">
+                  <div className="module-gov-title-wrap">
+                    <div className="gov-icon-badge">
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2.2">
+                        <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                        <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                        <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                        <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                      </svg>
+                    </div>
+                    <div>
+                      <div className="module-gov-heading-row">
+                        <h3>Tenant Module Governance & Visibility</h3>
+                        <span className="tenant-target-pill">
+                          Target: <strong>{activeAccessOrg?.name || "Selected Tenant"}</strong> ({activeAccessOrg?.tenantId})
+                        </span>
+                      </div>
+                      <p className="module-gov-subtitle">
+                        Enable or disable individual modules for this tenant. When disabled, the module is hidden from the tenant's Admin Console and Student Portal, and backend routes reject access.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="module-gov-summary-stats">
+                    <span className="gov-stat-item">
+                      <strong>
+                        {PLATFORM_MODULES.filter((m) => (activeAccessOrg?.enabledModules?.[m.key] ?? DEFAULT_ORG_MODULES[m.key]) !== false).length}
+                      </strong>{" "}
+                      / {PLATFORM_MODULES.length} Modules Active
+                    </span>
+                  </div>
+                </div>
+
+                <div className="tenant-module-grid">
+                  {PLATFORM_MODULES.map((mod) => {
+                    const isEnabled =
+                      (activeAccessOrg?.enabledModules?.[mod.key] ?? DEFAULT_ORG_MODULES[mod.key]) !== false;
+                    return (
+                      <div
+                        key={mod.key}
+                        className={`tenant-module-card ${isEnabled ? "mod-active" : "mod-disabled"}`}
+                        onClick={() => handleToggleTenantModule(mod.key)}
+                      >
+                        <div className="mod-card-top">
+                          <span className={`mod-badge mod-badge-${isEnabled ? "on" : "off"}`}>
+                            {mod.badge}
+                          </span>
+                          <div className="card-switch-wrap" onClick={(e) => e.stopPropagation()}>
+                            <label className="switch-toggle" title={`Toggle ${mod.name}`}>
+                              <input
+                                type="checkbox"
+                                checked={isEnabled}
+                                onChange={() => handleToggleTenantModule(mod.key)}
+                              />
+                              <span className="slider round"></span>
+                            </label>
+                          </div>
+                        </div>
+
+                        <div className="mod-card-body">
+                          <div className="mod-title-row">
+                            <h4>{mod.name}</h4>
+                            <span className={`mod-status-indicator ${isEnabled ? "ind-on" : "ind-off"}`}>
+                              {isEnabled ? "ENABLED" : "DISABLED"}
+                            </span>
+                          </div>
+                          <p className="mod-desc">{mod.description}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 

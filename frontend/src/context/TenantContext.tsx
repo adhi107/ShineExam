@@ -9,6 +9,10 @@ export interface TenantInfo {
   primaryColor?: string;
   accentColor?: string;
   status?: string;
+  features?: Record<string, boolean>;
+  enabledModules?: Record<string, boolean>;
+  permissions?: Record<string, boolean>;
+  securityPolicy?: Record<string, any>;
 }
 
 interface TenantContextValue {

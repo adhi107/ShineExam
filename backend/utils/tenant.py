@@ -69,16 +69,36 @@ def build_tenant_filter(tenant_id: str, field_name: str = "tenantId") -> dict:
     return {field_name: tenant_id}
 
 
+DEFAULT_ORG_MODULES = {
+    "testSeries": True,          # Test Series & Descriptive Assessments
+    "onlineExams": True,         # Online Objective Examination Tests
+    "videoClasses": True,        # Video Lecture Classes & Streaming
+    "currentAffairs": True,      # Current Affairs Articles & Daily Quizzes
+    "pyqBank": True,             # Previous Year Questions Explorer
+    "learningDocuments": True,   # Study Notes & PDF Documents
+    "performanceAnalytics": True,# Student Performance & Accuracy Heatmap
+    "announcements": True,       # Notices & Candidate Broadcasts
+    "aiQuestionGenerator": True, # AI PDF Question Extraction
+    "essayEvaluation": True,     # Descriptive / Essay Grading
+}
+
 DEFAULT_TENANT_FEATURES = {
-    # Core Examination & Authoring
+    # Core Examination & Authoring Modules
+    "testSeries": True,
+    "onlineExams": True,
     "examCategories": True,
     "aiQuestionGenerator": True,
     "bilingualQuestions": True,
     "codingSandbox": False,
     "automatedStudentFeedback": True,
-    # Classroom & LMS
+    "essayEvaluation": True,
+    # Classroom, LMS & Content Modules
     "videoClasses": True,
     "learningDocuments": True,
+    "currentAffairs": True,
+    "pyqBank": True,
+    "performanceAnalytics": True,
+    "announcements": True,
     "certificateGeneration": True,
     "leaderboardGamification": False,
     # Security, Anti-Cheat & DRM
@@ -95,7 +115,7 @@ DEFAULT_TENANT_FEATURES = {
 
 
 def get_tenant_branding(tenant_id: str) -> dict:
-    """Fetch branding and feature flags for a given tenant ID with strict tenant isolation."""
+    """Fetch branding, feature flags, and module governance for a given tenant ID with strict tenant isolation."""
     db = get_db()
     if not tenant_id or tenant_id == "all" or tenant_id == "global":
         tenant_id = DEFAULT_TENANT_ID
@@ -109,7 +129,9 @@ def get_tenant_branding(tenant_id: str) -> dict:
 
     org_features = (org.get("features") if org and isinstance(org.get("features"), dict) else {}) or {}
     custom_modules = (org.get("customModuleFlags") if org and isinstance(org.get("customModuleFlags"), dict) else {}) or {}
-    features = {**DEFAULT_TENANT_FEATURES, **org_features, **custom_modules}
+    org_modules = (org.get("enabledModules") if org and isinstance(org.get("enabledModules"), dict) else {}) or {}
+    enabled_modules = {**DEFAULT_ORG_MODULES, **org_modules}
+    features = {**DEFAULT_TENANT_FEATURES, **org_features, **custom_modules, **enabled_modules}
 
     if org:
         org_name = org.get("name", DEFAULT_ORG_NAME)
@@ -127,6 +149,7 @@ def get_tenant_branding(tenant_id: str) -> dict:
             "accentColor": org.get("accentColor", "#38bdf8"),
             "status": org.get("status", "active"),
             "features": features,
+            "enabledModules": enabled_modules,
             "permissions": org.get("permissions", {}),
             "securityPolicy": org.get("securityPolicy", {}),
             "customModuleFlags": custom_modules,
@@ -141,10 +164,18 @@ def get_tenant_branding(tenant_id: str) -> dict:
         "accentColor": "#38bdf8",
         "status": "active",
         "features": DEFAULT_TENANT_FEATURES,
+        "enabledModules": DEFAULT_ORG_MODULES,
         "permissions": {},
         "securityPolicy": {},
         "customModuleFlags": {},
     }
+
+
+def is_module_enabled(tenant_id: str, module_name: str) -> bool:
+    """Check if a specific platform module is enabled for a given tenant."""
+    branding = get_tenant_branding(tenant_id)
+    modules = branding.get("enabledModules") or branding.get("features") or {}
+    return bool(modules.get(module_name, True))
 
 
 def is_tenant_feature_enabled(tenant_id: str, feature_name: str) -> bool:

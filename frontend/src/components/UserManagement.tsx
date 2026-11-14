@@ -366,7 +366,13 @@ const UserManagement: React.FC = () => {
   };
   
   const save = async () => {
-    if (!form.name.trim() || !form.email.trim() || (!editing && (!form.userId.trim() || form.password.length < 4))) return;
+    if (!form.name.trim() || !form.email.trim() || !form.userId.trim() || (!editing && form.password.length < 4)) {
+      if (!form.name.trim()) showPopup("Student full name is required.", "error", "Validation Error");
+      else if (!form.email.trim()) showPopup("Valid email address is required.", "error", "Validation Error");
+      else if (!form.userId.trim()) showPopup("Username / Login ID is required.", "error", "Validation Error");
+      else if (!editing && form.password.length < 4) showPopup("Temporary password must be at least 4 characters.", "error", "Validation Error");
+      return;
+    }
     setSaving(true);
     const finalBatch = (isCreatingNewBatch || form.batch === "__new__")
       ? (form.customBatch.trim() || "Batch-A")
@@ -374,6 +380,7 @@ const UserManagement: React.FC = () => {
     const payload = {
       name: form.name.trim(),
       email: form.email.trim(),
+      userId: form.userId.trim(),
       courseStream: form.courseStream,
       validUntil: form.validUntil,
       batch: finalBatch,
@@ -387,7 +394,7 @@ const UserManagement: React.FC = () => {
         await apiPut(`/admin/users/${editing.id}`, payload);
         showPopup(`Student '${payload.name}' updated successfully!`, "success", "Student Updated");
       } else {
-        await apiPost("/admin/users", { ...payload, userId: form.userId.trim(), password: form.password, role: "answerer" });
+        await apiPost("/admin/users", { ...payload, password: form.password, role: "answerer" });
         showPopup(`Student account '${payload.name}' created successfully!`, "success", "Student Created");
       }
       closeModal(); 
@@ -937,11 +944,15 @@ const UserManagement: React.FC = () => {
                 </span>
                 <input
                   type="text"
-                  disabled={!!editing}
-                  placeholder="Unique login ID"
+                  placeholder="Unique login ID (e.g. ADHI001)"
                   value={form.userId}
                   onChange={event => setForm({ ...form, userId: event.target.value })}
                 />
+                {editing && (
+                  <span style={{ fontSize: "11px", color: "#64748b", marginTop: "4px", display: "block" }}>
+                    Student login ID. Changing this updates candidate's sign-in username and maintains all records.
+                  </span>
+                )}
               </label>
               {!editing ? (
                 <label>
@@ -1264,6 +1275,7 @@ const UserManagement: React.FC = () => {
                             >
                               <input
                                 type="checkbox"
+                                className="picker-checkbox"
                                 checked={isChecked}
                                 onChange={() => {
                                   if (isChecked) {
@@ -1293,13 +1305,25 @@ const UserManagement: React.FC = () => {
               <button type="button" className="btn-cancel" onClick={() => setBatchAssignModalOpen(false)}>Cancel</button>
               <button
                 type="button"
-                className="save"
+                className="save btn-assign-batch-submit"
                 disabled={assigningBatch || selectedStudentIds.length === 0 || (targetBatchName === "__new__" && !customTargetBatch.trim())}
                 onClick={handleAssignBatch}
               >
-                {assigningBatch
-                  ? "Assigning Candidates…"
-                  : `Assign ${selectedStudentIds.length} Student(s) to ${targetBatchName === "__new__" ? customTargetBatch || "New Batch" : targetBatchName}`}
+                {assigningBatch ? (
+                  <span>Assigning Candidates…</span>
+                ) : (
+                  <>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                      <circle cx="8.5" cy="7" r="4" />
+                      <polyline points="17 11 19 13 23 9" />
+                    </svg>
+                    <span>
+                      Assign {selectedStudentIds.length} Student{selectedStudentIds.length === 1 ? "" : "s"}
+                      <span className="btn-batch-dest-tag"> to {targetBatchName === "__new__" ? customTargetBatch || "New Batch" : targetBatchName}</span>
+                    </span>
+                  </>
+                )}
               </button>
             </footer>
           </div>
@@ -1425,8 +1449,12 @@ const UserManagement: React.FC = () => {
                           setBatchFilter(b.name);
                           setBatchManagerOpen(false);
                         }}
+                        title={`Filter students in ${b.name}`}
                       >
-                        Filter Candidates
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                          <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+                        </svg>
+                        <span>View Students</span>
                       </button>
                       <button
                         type="button"
@@ -1436,8 +1464,15 @@ const UserManagement: React.FC = () => {
                           setBatchAssignModalOpen(true);
                           setBatchManagerOpen(false);
                         }}
+                        title={`Assign candidates to ${b.name}`}
                       >
-                        Assign Students
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                          <circle cx="8.5" cy="7" r="4" />
+                          <line x1="20" y1="8" x2="20" y2="14" />
+                          <line x1="23" y1="11" x2="17" y2="11" />
+                        </svg>
+                        <span>Assign Students</span>
                       </button>
                     </div>
                   </div>

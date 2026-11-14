@@ -461,11 +461,17 @@ def candidate_announcements():
     tenant_id = get_request_tenant_id(user_doc)
     tenant_filter = build_tenant_filter(tenant_id)
 
-    assigned_ids = [row["announcementId"] for row in db.announcement_assignments.find({"userId": user_id})]
-    all_assigned = [row for row in db.announcement_assignments.distinct("announcementId")]
-    query = {"$or": [{"_id": {"$in": assigned_ids}}, {"_id": {"$nin": all_assigned}}]} if all_assigned else {}
+    user_identifiers = [user_id]
+    if user_doc:
+        if user_doc.get("userId"):
+            user_identifiers.append(str(user_doc.get("userId")).strip())
+        if user_doc.get("naxUnid"):
+            user_identifiers.append(str(user_doc.get("naxUnid")).strip())
+    clean_uids = list(set([u for u in user_identifiers if u]))
+
+    assigned_ids = [row["announcementId"] for row in db.announcement_assignments.find({"userId": {"$in": clean_uids}})] if clean_uids else []
     
-    rows = list(db.announcements.find({**tenant_filter, **query}).sort("createdAt", -1))
+    rows = list(db.announcements.find({**tenant_filter, "_id": {"$in": assigned_ids}}).sort("createdAt", -1)) if assigned_ids else []
     announcements = []
     for row in rows:
         publish_at = _parse_announcement_datetime(row.get("publishAt")) or row.get("createdAt") or now
@@ -473,7 +479,7 @@ def candidate_announcements():
         if publish_at <= now and (not expires_at or expires_at >= now):
             announcements.append(_announcement_json(row))
 
-    exam_ids = [row["examId"] for row in db.exam_assignments.find({"userId": user_id}) if row.get("examId")]
+    exam_ids = [row["examId"] for row in db.exam_assignments.find({"userId": {"$in": clean_uids}}) if row.get("examId")] if clean_uids else []
     exams = list(db.exams.find({**tenant_filter, "_id": {"$in": exam_ids}, "status": "active"})) if exam_ids else []
     for exam in exams:
         available_from = exam.get("availableFrom") or exam.get("createdAt")

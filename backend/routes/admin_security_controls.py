@@ -337,25 +337,50 @@ def execute_data_wipeout():
 @public_security_bp.get("/config")
 def get_public_security_config():
     """
-    Public lightweight endpoint for candidates & frontend to read active security & watermark settings.
-    Returns watermarkEnabled + watermarkModules so DynamicWatermark can immediately respond to admin changes.
+    Public lightweight endpoint for candidates & frontend to read active security, watermark & auto-logout settings.
+    Strictly isolated per-tenant: respects organization securityPolicy and tenant-level system_settings.
     """
     from utils.tenant import get_request_tenant_id, build_tenant_filter, DEFAULT_TENANT_ID
     db = get_db()
     tenant_id = get_request_tenant_id()
     tenant_filter = build_tenant_filter(tenant_id)
-    settings = (
-        db.system_settings.find_one({**tenant_filter, "type": "security_config"})
-        or db.system_settings.find_one({"type": "security_config"})
-        or DEFAULT_SECURITY_SETTINGS
-    )
+
+    # 1. Fetch organization record for this tenant
+    org = None
+    if tenant_id and tenant_id != "all":
+        org = db.organizations.find_one({
+            "$or": [{"tenantId": tenant_id}, {"slug": tenant_id}]
+        })
+
+    org_sec_policy = (org.get("securityPolicy") or {}) if org else {}
+
+    # 2. Fetch tenant-specific settings (DO NOT fallback to other tenants' records)
+    settings = db.system_settings.find_one({**tenant_filter, "type": "security_config"})
+    if not settings:
+        settings = dict(DEFAULT_SECURITY_SETTINGS)
+
+    # 3. Super Admin organization securityPolicy overrides / sets boundaries
+    watermark_enabled = bool(settings.get("watermarkEnabled", True))
+    if org_sec_policy.get("enforceWatermark") is False:
+        watermark_enabled = False
+
+    strict_screenshot_lock = bool(settings.get("strictScreenshotLock", True))
+    if org_sec_policy.get("blockOnScreenshot") is False:
+        strict_screenshot_lock = False
+
+    auto_logout_minutes = int(org_sec_policy.get("sessionTimeoutMinutes") or settings.get("autoLogoutMinutes") or 15)
+
     return jsonify({
+        "tenantId": tenant_id,
         "autoLogoutEnabled": bool(settings.get("autoLogoutEnabled", True)),
-        "autoLogoutMinutes": int(settings.get("autoLogoutMinutes", 15)),
-        "strictScreenshotLock": bool(settings.get("strictScreenshotLock", True)),
+        "autoLogoutMinutes": auto_logout_minutes,
+        "sessionTimeoutMinutes": auto_logout_minutes,
+        "strictScreenshotLock": strict_screenshot_lock,
+        "blockOnScreenshot": strict_screenshot_lock,
         "screenshotAllowedAttempts": int(settings.get("screenshotAllowedAttempts", 1)),
         "screenshotProtectedModules": list(settings.get("screenshotProtectedModules", ["exam", "results", "documents", "classes"])),
-        "watermarkEnabled": bool(settings.get("watermarkEnabled", True)),
+        "watermarkEnabled": watermark_enabled,
+        "enforceWatermark": watermark_enabled,
         "watermarkIntervalSec": int(settings.get("watermarkIntervalSec", 8)),
         "watermarkModules": list(settings.get("watermarkModules", ["exam", "results", "documents", "classes", "dashboard"])),
         "allowCandidateDocumentView": bool(settings.get("allowCandidateDocumentView", True)),

@@ -301,7 +301,7 @@ export const PerformanceHeatmap: React.FC<Props> = ({ userName }) => {
     loadPerformanceAnalytics();
   }, [loadPerformanceAnalytics]);
 
-  const rawKpis = data?.kpis || {
+  const rawKpis = useMemo(() => data?.kpis || {
     overallReadiness: 0,
     overallAccuracy: 0,
     totalTestsTaken: 0,
@@ -310,35 +310,20 @@ export const PerformanceHeatmap: React.FC<Props> = ({ userName }) => {
     totalIncorrect: 0,
     totalUnattempted: 0,
     negativeMarksLost: 0,
-    rankGrade: "Getting Started",
-  };
+    rankGrade: "Not Attempted",
+  }, [data?.kpis]);
 
   const heatmap = useMemo(() => data?.heatmap || [], [data?.heatmap]);
   const testReports = useMemo(() => data?.testReports || [], [data?.testReports]);
 
-  // Baseline evaluated tests
+  // Real evaluated tests
   const baselineTests = useMemo<TestReportItem[]>(() => {
-    if (testReports.length > 0) return testReports;
-    return [
-      { id: "t1", title: "General Studies Full Mock 1", type: "Mock Exam", date: "2026-11-08", scoredMarks: 64, maxMarks: 100, percentage: 64, accuracy: 72, correctCount: 36, incorrectCount: 14, unattemptedCount: 50, passed: true },
-      { id: "t2", title: "CSAT & Logical Reasoning Drill", type: "Test Series", date: "2026-11-05", scoredMarks: 78, maxMarks: 100, percentage: 78, accuracy: 84, correctCount: 42, incorrectCount: 8, unattemptedCount: 50, passed: true },
-      { id: "t3", title: "Polity & Constitution Full Mock", type: "Mock Exam", date: "2026-10-28", scoredMarks: 46, maxMarks: 100, percentage: 46, accuracy: 52, correctCount: 26, incorrectCount: 24, unattemptedCount: 50, passed: false },
-      { id: "t4", title: "Current Affairs Monthly Quiz", type: "Daily CA", date: "2026-10-20", scoredMarks: 82, maxMarks: 100, percentage: 82, accuracy: 88, correctCount: 44, incorrectCount: 6, unattemptedCount: 50, passed: true },
-      { id: "t5", title: "Economy & Budget Review Test", type: "Test Series", date: "2026-10-12", scoredMarks: 58, maxMarks: 100, percentage: 58, accuracy: 64, correctCount: 30, incorrectCount: 16, unattemptedCount: 54, passed: true },
-      { id: "t6", title: "Geography & Ecology Sprint", type: "Daily CA", date: "2026-09-30", scoredMarks: 72, maxMarks: 100, percentage: 72, accuracy: 78, correctCount: 38, incorrectCount: 10, unattemptedCount: 52, passed: true },
-    ];
+    return testReports || [];
   }, [testReports]);
 
-  // Baseline subjects
+  // Real subjects from attempt telemetry
   const baselineSubjects = useMemo<SubjectPerformance[]>(() => {
-    if (heatmap.length > 0) return heatmap;
-    return [
-      { subject: "Polity & Governance", overallPercentage: 74, accuracy: 78, totalQuestions: 30, correctCount: 23, incorrectCount: 7, unattemptedCount: 0, negativeMarksLost: 3.5 },
-      { subject: "Quantitative Aptitude", overallPercentage: 42, accuracy: 48, totalQuestions: 25, correctCount: 12, incorrectCount: 13, unattemptedCount: 0, negativeMarksLost: 6.5 },
-      { subject: "Reasoning Ability", overallPercentage: 86, accuracy: 90, totalQuestions: 35, correctCount: 31, incorrectCount: 4, unattemptedCount: 0, negativeMarksLost: 2.0 },
-      { subject: "Economy & Schemes", overallPercentage: 58, accuracy: 62, totalQuestions: 20, correctCount: 12, incorrectCount: 8, unattemptedCount: 0, negativeMarksLost: 4.0 },
-      { subject: "General Science & Tech", overallPercentage: 66, accuracy: 70, totalQuestions: 22, correctCount: 15, incorrectCount: 7, unattemptedCount: 0, negativeMarksLost: 3.5 },
-    ];
+    return heatmap || [];
   }, [heatmap]);
 
   const availableSubjects = useMemo(() => {
@@ -428,7 +413,7 @@ export const PerformanceHeatmap: React.FC<Props> = ({ userName }) => {
         totalIncorrect: 0,
         totalUnattempted: 0,
         negativeMarksLost: 0,
-        rankGrade: "No Filter Matches",
+        rankGrade: (rawKpis?.totalTestsTaken || 0) > 0 ? "No Filter Matches" : "Not Attempted",
       };
     }
 
@@ -460,15 +445,16 @@ export const PerformanceHeatmap: React.FC<Props> = ({ userName }) => {
       negativeMarksLost: totalNegative,
       rankGrade,
     };
-  }, [filteredTests]);
+  }, [filteredTests, rawKpis]);
 
   const activeKpis = hasActiveFilters || filteredTests.length > 0 ? dynamicKpis : rawKpis;
 
   // Donut Chart calculations
-  const totalQ = Math.max(1, activeKpis.totalCorrect + activeKpis.totalIncorrect + activeKpis.totalUnattempted);
-  const correctPct = Math.round((activeKpis.totalCorrect / totalQ) * 100) || 65;
-  const incorrectPct = Math.round((activeKpis.totalIncorrect / totalQ) * 100) || 20;
-  const skippedPct = Math.max(0, 100 - correctPct - incorrectPct);
+  const totalQuestionsSum = activeKpis.totalCorrect + activeKpis.totalIncorrect + activeKpis.totalUnattempted;
+  const totalQ = Math.max(1, totalQuestionsSum);
+  const correctPct = totalQuestionsSum > 0 ? Math.round((activeKpis.totalCorrect / totalQ) * 100) : 0;
+  const incorrectPct = totalQuestionsSum > 0 ? Math.round((activeKpis.totalIncorrect / totalQ) * 100) : 0;
+  const skippedPct = totalQuestionsSum > 0 ? Math.max(0, 100 - correctPct - incorrectPct) : 0;
 
   const donutRadius = 70;
   const donutCircumference = 2 * Math.PI * donutRadius;
@@ -903,11 +889,17 @@ export const PerformanceHeatmap: React.FC<Props> = ({ userName }) => {
               {filteredTests.length === 0 ? (
                 <div className="perf-chart-empty-state">
                   <AlertTriangleIcon size={24} color="#f59e0b" />
-                  <h4>No tests match your filter criteria</h4>
-                  <p>Try clearing your search query or selecting "All Assessment Types" to view results.</p>
-                  <button type="button" className="perf-btn-reset-filters inline" onClick={handleResetFilters}>
-                    <XIcon size={12} /> Reset All Filters
-                  </button>
+                  <h4>{hasActiveFilters ? "No tests match your filter criteria" : "No Tests Evaluated Yet"}</h4>
+                  <p>
+                    {hasActiveFilters
+                      ? 'Try clearing your search query or selecting "All Assessment Types" to view results.'
+                      : 'Take your assigned tests or test series to generate score visualizers and performance tracking graphs.'}
+                  </p>
+                  {hasActiveFilters && (
+                    <button type="button" className="perf-btn-reset-filters inline" onClick={handleResetFilters}>
+                      <XIcon size={12} /> Reset All Filters
+                    </button>
+                  )}
                 </div>
               ) : (
                 <>
@@ -1045,7 +1037,14 @@ export const PerformanceHeatmap: React.FC<Props> = ({ userName }) => {
                 <span className="perf-chart-tag green">Interactive Donut Chart</span>
               </div>
 
-              <div className="perf-pie-chart-wrap">
+              {totalQuestionsSum === 0 ? (
+                <div className="perf-chart-empty-state">
+                  <AlertTriangleIcon size={24} color="#f59e0b" />
+                  <h4>No Question Attempts Recorded Yet</h4>
+                  <p>Question accuracy, penalty deductions, and skipping strategy breakdowns will display here once you complete tests.</p>
+                </div>
+              ) : (
+                <div className="perf-pie-chart-wrap">
                 <div className="perf-donut-svg-container">
                   <svg className="perf-donut-svg" viewBox="0 0 200 200">
                     <circle cx="100" cy="100" r={donutRadius} fill="none" stroke="#f1f5f9" strokeWidth="24" />
@@ -1096,9 +1095,9 @@ export const PerformanceHeatmap: React.FC<Props> = ({ userName }) => {
                           metrics: [
                             { label: "Incorrect Answers", value: activeKpis.totalIncorrect, color: "#ef4444" },
                             { label: "Error Share", value: `${incorrectPct}%`, color: "#ef4444" },
-                            { label: "Marks Deducted", value: `-${activeKpis.negativeMarksLost > 0 ? activeKpis.negativeMarksLost : "4.0"}`, color: "#ef4444" },
+                            { label: "Marks Deducted", value: `-${activeKpis.negativeMarksLost} Marks`, color: "#ef4444" },
                           ],
-                          diagnosticText: `Incorrect answers resulted in penalty mark loss of -${activeKpis.negativeMarksLost > 0 ? activeKpis.negativeMarksLost : "4.0"} marks across tests.`,
+                          diagnosticText: `Incorrect answers resulted in penalty mark loss of -${activeKpis.negativeMarksLost} marks across tests.`,
                           recommendation: "Skip doubtful 50/50 questions to protect your earned points from negative mark deductions.",
                         })
                       }
@@ -1187,7 +1186,7 @@ export const PerformanceHeatmap: React.FC<Props> = ({ userName }) => {
                       <strong>Incorrect (Penalty)</strong>
                       <span className="perf-pie-val" style={{ color: "#ef4444" }}>{incorrectPct}%</span>
                     </div>
-                    <span className="perf-pie-sub">{activeKpis.totalIncorrect} questions (-{activeKpis.negativeMarksLost || "4.0"} marks)</span>
+                    <span className="perf-pie-sub">{activeKpis.totalIncorrect} questions (-{activeKpis.negativeMarksLost} marks)</span>
                   </div>
 
                   <div
@@ -1215,6 +1214,7 @@ export const PerformanceHeatmap: React.FC<Props> = ({ userName }) => {
                   </div>
                 </div>
               </div>
+            )}
             </div>
           )}
 
@@ -1239,11 +1239,17 @@ export const PerformanceHeatmap: React.FC<Props> = ({ userName }) => {
               {filteredSubjects.length === 0 ? (
                 <div className="perf-chart-empty-state">
                   <AlertTriangleIcon size={24} color="#f59e0b" />
-                  <h4>No subjects match your filter criteria</h4>
-                  <p>Try clearing your search query or selecting "All Subjects" to view results.</p>
-                  <button type="button" className="perf-btn-reset-filters inline" onClick={handleResetFilters}>
-                    <XIcon size={12} /> Reset All Filters
-                  </button>
+                  <h4>{hasActiveFilters ? "No subjects match your filter criteria" : "No Subject Diagnostic Data Yet"}</h4>
+                  <p>
+                    {hasActiveFilters
+                      ? 'Try clearing your search query or selecting "All Subjects" to view results.'
+                      : 'Subject mastery comparisons will automatically compute and display here as you submit tests.'}
+                  </p>
+                  {hasActiveFilters && (
+                    <button type="button" className="perf-btn-reset-filters inline" onClick={handleResetFilters}>
+                      <XIcon size={12} /> Reset All Filters
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="perf-subj-bars-list">

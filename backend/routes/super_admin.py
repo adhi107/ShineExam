@@ -32,6 +32,7 @@ from utils.security import audit_log
 from utils.tenant import (
     DEFAULT_TENANT_ID,
     DEFAULT_ORG_NAME,
+    DEFAULT_ORG_MODULES,
     ensure_default_organization,
     ensure_super_admin,
     build_tenant_filter,
@@ -135,6 +136,7 @@ def list_organizations():
 
         item = to_jsonable(org)
         item["id"] = str(org["_id"])
+        item["enabledModules"] = {**DEFAULT_ORG_MODULES, **(org.get("enabledModules") or {})}
         item["adminsCount"] = admins_cnt
         item["candidatesCount"] = cand_cnt
         item["examsCount"] = exams_cnt
@@ -179,6 +181,7 @@ def get_organization(org_id):
 
     res = to_jsonable(org)
     res["id"] = str(org["_id"])
+    res["enabledModules"] = {**DEFAULT_ORG_MODULES, **(org.get("enabledModules") or {})}
     res["admins"] = to_jsonable(admins)
     res["adminsCount"] = len(admins)
     res["candidatesCount"] = db.users.count_documents({**filter_q, "role": "answerer"})
@@ -295,6 +298,12 @@ def update_organization(org_id):
 
     if "features" in payload:
         update_fields["features"] = payload["features"]
+    if "enabledModules" in payload and isinstance(payload["enabledModules"], dict):
+        update_fields["enabledModules"] = payload["enabledModules"]
+        curr_feat = org.get("features") or {}
+        for mod_k, mod_v in payload["enabledModules"].items():
+            curr_feat[mod_k] = bool(mod_v)
+        update_fields["features"] = curr_feat
     if "permissions" in payload:
         update_fields["permissions"] = payload["permissions"]
     if "securityPolicy" in payload:
@@ -582,15 +591,18 @@ DEFAULT_SECURITY_POLICY = {
 
 @super_admin_bp.get("/access-controls")
 def list_access_controls():
-    """Retrieve permission settings and security policies for all organizations."""
+    """Retrieve permission settings, module flags, and security policies for all organizations."""
     db = get_db()
     orgs = list(db.organizations.find({}))
+    from utils.tenant import DEFAULT_ORG_MODULES
     out = []
     for org in orgs:
         tid = org.get("tenantId", DEFAULT_TENANT_ID)
         permissions = {**DEFAULT_PERMISSIONS, **(org.get("permissions") or {})}
         security_policy = {**DEFAULT_SECURITY_POLICY, **(org.get("securityPolicy") or {})}
         features = org.get("features") or {}
+        org_modules = (org.get("enabledModules") if org and isinstance(org.get("enabledModules"), dict) else {}) or {}
+        enabled_modules = {**DEFAULT_ORG_MODULES, **org_modules}
 
         out.append({
             "id": str(org["_id"]),
@@ -600,6 +612,7 @@ def list_access_controls():
             "permissions": permissions,
             "securityPolicy": security_policy,
             "features": features,
+            "enabledModules": enabled_modules,
             "allowedMaxAdmins": org.get("allowedMaxAdmins", 10),
             "allowedMaxCandidates": org.get("allowedMaxCandidates", 1000),
             "allowedMaxExams": org.get("allowedMaxExams", 50),
@@ -610,7 +623,7 @@ def list_access_controls():
 
 @super_admin_bp.put("/access-controls/<tenant_id>")
 def update_tenant_access_controls(tenant_id):
-    """Update permissions, features, and security policy for a specific organization."""
+    """Update permissions, module switches, features, and security policy for a specific organization."""
     db = get_db()
     payload = request.get_json(silent=True) or {}
 
@@ -631,6 +644,12 @@ def update_tenant_access_controls(tenant_id):
         update_fields["securityPolicy"] = payload["securityPolicy"]
     if "features" in payload:
         update_fields["features"] = payload["features"]
+    if "enabledModules" in payload and isinstance(payload["enabledModules"], dict):
+        update_fields["enabledModules"] = payload["enabledModules"]
+        curr_feat = org.get("features") or {}
+        for mod_k, mod_v in payload["enabledModules"].items():
+            curr_feat[mod_k] = bool(mod_v)
+        update_fields["features"] = curr_feat
     if "status" in payload:
         update_fields["status"] = payload["status"]
     if "allowedMaxAdmins" in payload:
@@ -647,6 +666,91 @@ def update_tenant_access_controls(tenant_id):
         user_id="superadmin",
         details={"tenantId": org.get("tenantId"), "updatedKeys": list(update_fields.keys())},
     )
+
+    from utils.tenant import DEFAULT_ORG_MODULES
+    updated_org = db.organizations.find_one({"_id": org["_id"]})
+    org_modules = (updated_org.get("enabledModules") if updated_org and isinstance(updated_org.get("enabledModules"), dict) else {}) or {}
+
+    return jsonify({
+        "success": True,
+        "message": f"Access controls and modules updated for organization '{org.get('name')}'.",
+        "enabledModules": {**DEFAULT_ORG_MODULES, **org_modules},
+        "permissions": updated_org.get("permissions", {}),
+        "securityPolicy": updated_org.get("securityPolicy", {}),
+    })
+
+
+@super_admin_bp.get("/tenants/<tenant_id>/modules")
+def get_tenant_modules(tenant_id):
+    """Retrieve enabled modules configuration for a specific tenant."""
+    db = get_db()
+    org = db.organizations.find_one({
+        "$or": [{"tenantId": tenant_id}, {"slug": tenant_id}]
+    })
+    if not org and ObjectId.is_valid(tenant_id):
+        org = db.organizations.find_one({"_id": ObjectId(tenant_id)})
+
+    if not org:
+        return jsonify({"error": "Organization not found"}), 404
+
+    from utils.tenant import DEFAULT_ORG_MODULES
+    org_modules = (org.get("enabledModules") if org and isinstance(org.get("enabledModules"), dict) else {}) or {}
+    return jsonify({
+        "tenantId": org.get("tenantId"),
+        "name": org.get("name"),
+        "modules": {**DEFAULT_ORG_MODULES, **org_modules}
+    })
+
+
+@super_admin_bp.put("/tenants/<tenant_id>/modules")
+def update_tenant_modules(tenant_id):
+    """Super Admin: Toggle core modules on/off for a specific organization."""
+    db = get_db()
+    payload = request.get_json(silent=True) or {}
+    modules_payload = payload.get("modules") or payload
+
+    org = db.organizations.find_one({
+        "$or": [{"tenantId": tenant_id}, {"slug": tenant_id}]
+    })
+    if not org and ObjectId.is_valid(tenant_id):
+        org = db.organizations.find_one({"_id": ObjectId(tenant_id)})
+
+    if not org:
+        return jsonify({"error": "Organization not found"}), 404
+
+    from utils.tenant import DEFAULT_ORG_MODULES
+    curr_modules = (org.get("enabledModules") if org and isinstance(org.get("enabledModules"), dict) else {}) or {}
+    merged_modules = {**DEFAULT_ORG_MODULES, **curr_modules}
+
+    for key, val in modules_payload.items():
+        if key in DEFAULT_ORG_MODULES or key in merged_modules:
+            merged_modules[key] = bool(val)
+
+    curr_features = org.get("features") or {}
+    for k, v in merged_modules.items():
+        curr_features[k] = v
+
+    db.organizations.update_one(
+        {"_id": org["_id"]},
+        {"$set": {
+            "enabledModules": merged_modules,
+            "features": curr_features,
+            "updatedAt": datetime.utcnow()
+        }}
+    )
+
+    audit_log(
+        action="TENANT_MODULES_UPDATED",
+        user_id="superadmin",
+        details={"tenantId": org.get("tenantId"), "modules": merged_modules},
+    )
+
+    return jsonify({
+        "success": True,
+        "message": f"Module permissions updated for '{org.get('name')}'.",
+        "tenantId": org.get("tenantId"),
+        "modules": merged_modules
+    })
 
     updated = db.organizations.find_one({"_id": org["_id"]})
     return jsonify({"success": True, "organization": to_jsonable(updated)})

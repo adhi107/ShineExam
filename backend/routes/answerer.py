@@ -128,35 +128,40 @@ def _exam_availability(exam, now=None):
 
 def _is_exam_assigned_to_user(db, exam_oid, exam, user_id):
     if not user_id:
-        return True
+        return False
     user_doc = db.users.find_one({"$or": [{"userId": user_id}, {"naxUnid": user_id}]})
     user_ids = [user_id]
-    user_batch = None
+    user_batches = []
     if user_doc:
         if user_doc.get("userId"):
             user_ids.append(str(user_doc.get("userId")).strip())
         if user_doc.get("naxUnid"):
             user_ids.append(str(user_doc.get("naxUnid")).strip())
-        user_batch = user_doc.get("batch")
+        b = str(user_doc.get("batch") or "").strip()
+        if b:
+            user_batches.append(b)
+        for b_item in user_doc.get("batches") or []:
+            b_str = str(b_item).strip()
+            if b_str and b_str not in user_batches:
+                user_batches.append(b_str)
 
     # 1. Direct assignment row in exam_assignments
     if db.exam_assignments.find_one({"examId": exam_oid, "userId": {"$in": user_ids}}):
         return True
 
-    # 2. Open to all or public
-    assigned_to = exam.get("assignedTo", "all")
-    if assigned_to in ("all", "All", None, "", []):
-        return True
-    if exam.get("isPublic"):
-        return True
-
-    # 3. Direct student list or batch list
+    # 2. Direct student list or batch list in exam document
     assigned_students = exam.get("assignedStudentIds") or exam.get("assignedUsers") or []
     if isinstance(assigned_students, list) and any(uid in assigned_students for uid in user_ids):
         return True
 
     assigned_batches = exam.get("assignedBatches") or []
-    if isinstance(assigned_batches, list) and user_batch and user_batch in assigned_batches:
+    if isinstance(assigned_batches, list) and any(b in assigned_batches for b in user_batches):
+        return True
+
+    # 3. Retain access if student has already started or submitted an attempt for this test
+    if db.attempts.find_one({"examId": exam_oid, "userId": {"$in": user_ids}}):
+        return True
+    if db.results.find_one({"examId": {"$in": [exam_oid, str(exam_oid)]}, "userId": {"$in": user_ids}}):
         return True
 
     return False
@@ -548,24 +553,28 @@ def list_assigned_tests():
     assignments = list(db.exam_assignments.find({"userId": {"$in": user_ids}}))
     assigned_exam_ids = [a.get("examId") for a in assignments if a.get("examId")]
 
-    # 2. Query exams: directly assigned OR open/assigned to all / batch / student
+    # 2. Query exams: STRICTLY ASSIGNED ONLY to this user or user's batch
     tenant_id = get_request_tenant_id(user_doc)
     tenant_filter = build_tenant_filter(tenant_id)
 
-    or_clauses = [
+    user_batches = []
+    if user_doc:
+        b = str(user_doc.get("batch") or "").strip()
+        if b:
+            user_batches.append(b)
+        for b_item in user_doc.get("batches") or []:
+            b_str = str(b_item).strip()
+            if b_str and b_str not in user_batches:
+                user_batches.append(b_str)
+
+    # Strictly require assignment (by examId in exam_assignments, assignedStudentIds, assignedUsers, or assignedBatches)
+    assignment_clauses = [
         {"_id": {"$in": assigned_exam_ids}},
-        {"assignedTo": "all"},
-        {"assignedTo": "All"},
-        {"assignedTo": {"$exists": False}},
-        {"assignedTo": None},
-        {"assignedTo": ""},
-        {"isPublic": True},
         {"assignedStudentIds": {"$in": user_ids}},
         {"assignedUsers": {"$in": user_ids}},
     ]
-    if user_batch:
-        or_clauses.append({"assignedBatches": user_batch})
-        or_clauses.append({"batch": user_batch})
+    if user_batches:
+        assignment_clauses.append({"assignedBatches": {"$in": user_batches}})
 
     # Batch-load all submitted/in-progress attempts and results for this user
     # so we don't do N+1 DB hits inside the exam loop.
@@ -603,7 +612,7 @@ def list_assigned_tests():
     exam_query = {
         **tenant_filter,
         "$or": [
-            {"$and": [{"status": {"$in": ["published", "active", "Ongoing", "Published", "Active"]}}, {"$or": or_clauses}]},
+            {"$and": [{"status": {"$in": ["published", "active", "Ongoing", "Published", "Active"]}}, {"$or": assignment_clauses}]},
             *attempted_clause,
         ]
     }

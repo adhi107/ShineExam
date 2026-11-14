@@ -215,6 +215,21 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
   const examPages=useMemo<ExamPage[]>(()=>examGroups.flatMap(group=>group.exams.flatMap(exam=>exam.stages.map(stage=>({groupSlug:group.slug,examSlug:exam.slug,stageSlug:stage.toLowerCase().replace(/[^a-z0-9]+/g,"-"),groupLabel:group.label,examLabel:exam.label,stageLabel:stage,categoryId:group.id,subcategoryId:exam.id,stage})))),[examGroups]);
   const selectedExamPage = examPages.find(page => location.pathname === `/dashboard/exams/${page.groupSlug}/${page.examSlug}/${page.stageSlug}`);
 
+  const filteredNavItems = useMemo(() => {
+    const modules = tenant?.enabledModules || tenant?.features;
+    if (!modules) return navItems;
+    return navItems.filter((item) => {
+      if (item.view === "test-series" && modules.testSeries === false) return false;
+      if (item.view === "classes" && modules.videoClasses === false) return false;
+      if (item.view === "current-affairs" && modules.currentAffairs === false) return false;
+      if (item.view === "documents" && modules.learningDocuments === false) return false;
+      if (item.view === "performance" && modules.performanceAnalytics === false) return false;
+      if (item.view === "announcements" && modules.announcements === false) return false;
+      if (item.view === "tests" && modules.onlineExams === false) return false;
+      return true;
+    });
+  }, [tenant]);
+
   const loadPortal = async () => {
     setLoading(true);
     try {
@@ -481,7 +496,7 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
               </div>)}</div>}
             </div>)}
           </div>}
-          {navItems.filter(item => item.view !== "tests").map(item => <button key={item.view} className={`candidate-nav-item ${view === item.view ? "active" : ""}`} onClick={() => handleGoTo(item.view)} title={isDesktopCollapsed ? item.label : ""}><span className="candidate-nav-icon">{item.icon}</span>{!isDesktopCollapsed && <span>{item.label}</span>}</button>)}
+          {filteredNavItems.filter(item => item.view !== "tests").map(item => <button key={item.view} className={`candidate-nav-item ${view === item.view ? "active" : ""}`} onClick={() => handleGoTo(item.view)} title={isDesktopCollapsed ? item.label : ""}><span className="candidate-nav-icon">{item.icon}</span>{!isDesktopCollapsed && <span>{item.label}</span>}</button>)}
         </nav>
 
         {!isDesktopCollapsed && (
@@ -863,7 +878,7 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
 
       {/* Native Play Store Mobile Bottom Navigation Bar */}
       <nav className="mobile-app-bottom-nav" aria-label="Mobile Navigation">
-        {navItems.map((item) => (
+        {filteredNavItems.map((item) => (
           <button
             key={item.view}
             type="button"

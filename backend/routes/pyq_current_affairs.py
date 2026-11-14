@@ -234,44 +234,23 @@ def _get_canonical_topics_for_subject(subject_name: str) -> list:
 
 def _build_candidate_user_query(db, user_id: str) -> dict:
     if not user_id:
-        return {"userId": "none"}
-    import re
-    identities = {user_id, user_id.lower(), user_id.upper(), user_id.capitalize()}
-    # Lookup matching accounts in db.users to link aliases (e.g. Adhi <-> Adithya <-> adithya)
-    try:
-        user_docs = list(db.users.find({
-            "$or": [
-                {"userId": user_id},
-                {"userId": {"$regex": f"^{re.escape(user_id)}$", "$options": "i"}},
-                {"name": user_id},
-                {"name": {"$regex": f"^{re.escape(user_id)}$", "$options": "i"}},
-                {"email": user_id},
-                {"email": {"$regex": f"^{re.escape(user_id)}$", "$options": "i"}}
-            ]
-        }))
-        names = set()
-        for u in user_docs:
-            if u.get("userId"): identities.add(str(u["userId"]))
-            if u.get("name"):
-                identities.add(str(u["name"]))
-                names.add(str(u["name"]))
-            if u.get("email"): identities.add(str(u["email"]))
-        if names:
-            for u in db.users.find({"name": {"$in": list(names)}}):
-                if u.get("userId"): identities.add(str(u["userId"]))
-                if u.get("name"): identities.add(str(u["name"]))
-    except Exception:
-        pass
+        return {"userId": "__non_existent__"}
+    clean_uid = str(user_id).strip()
+    user_doc = db.users.find_one({
+        "$or": [{"userId": clean_uid}, {"naxUnid": clean_uid}]
+    })
+    valid_ids = {clean_uid}
+    if user_doc:
+        if user_doc.get("userId"):
+            valid_ids.add(str(user_doc["userId"]).strip())
+        if user_doc.get("naxUnid"):
+            valid_ids.add(str(user_doc["naxUnid"]).strip())
 
-    clean_ids = [c for c in identities if c]
+    clean_list = [v for v in valid_ids if v]
     clauses = []
-    for cid in clean_ids:
-        clauses.append({"userId": cid})
-        clauses.append({"userId": {"$regex": f"^{re.escape(cid)}$", "$options": "i"}})
-        clauses.append({"userName": cid})
-        clauses.append({"userName": {"$regex": f"^{re.escape(cid)}$", "$options": "i"}})
-        clauses.append({"studentId": cid})
-        clauses.append({"studentId": {"$regex": f"^{re.escape(cid)}$", "$options": "i"}})
+    for uid in clean_list:
+        clauses.append({"userId": uid})
+        clauses.append({"studentId": uid})
     return {"$or": clauses}
 
 
@@ -372,21 +351,9 @@ def get_student_performance_heatmap():
         subjects_map[s_clean]["scored"] += sc
         subjects_map[s_clean]["attempts"] += 1
 
-    # If candidate has no submitted test attempts yet, pull assigned exam subjects
-    if not subjects_map:
-        assigned = list(db.exam_assignments.find({"userId": user_id}))
-        exam_ids = [a.get("examId") for a in assigned if a.get("examId")]
-        if exam_ids:
-            assigned_exams = list(db.exams.find({"_id": {"$in": [ObjectId(eid) for eid in exam_ids if ObjectId.is_valid(str(eid))]}}).limit(4))
-            for ex in assigned_exams:
-                s_name = ex.get("subject") or ex.get("category") or "General Studies"
-                if s_name not in subjects_map:
-                    subjects_map[s_name] = {"total": 0.0, "scored": 0.0, "attempts": 0, "topic_stats": {}}
-
-        if not subjects_map:
-            # Default core subjects for the exam platform
-            for default_subj in ["Quantitative Aptitude", "Reasoning Ability", "English Language", "General Awareness"]:
-                subjects_map[default_subj] = {"total": 0.0, "scored": 0.0, "attempts": 0, "topic_stats": {}}
+    # If candidate has no evaluated attempts with marks, return clean empty heatmap
+    if not subjects_map or all(s["total"] <= 0 for s in subjects_map.values()):
+        return jsonify({"heatmap": []})
 
     heatmap = []
     for s_name, s_data in subjects_map.items():
@@ -621,79 +588,86 @@ def get_comprehensive_performance_analytics():
         })
 
     # Overall Metrics
-    overall_readiness = round((total_scored / max(1.0, total_max)) * 100, 1) if total_max > 0 else 68.0
-    overall_accuracy = round((total_correct / max(1, total_correct + total_incorrect)) * 100, 1) if (total_correct + total_incorrect) > 0 else 72.0
-
-    rank_grade = (
-        "A+ Rank Ready" if overall_readiness >= 75
-        else "B+ Competitive" if overall_readiness >= 55
-        else "B Revision Needed" if overall_readiness >= 40
-        else "C Focus Required"
-    )
+    if total_max > 0:
+        overall_readiness = round((total_scored / total_max) * 100, 1)
+        overall_accuracy = round((total_correct / max(1, total_correct + total_incorrect)) * 100, 1) if (total_correct + total_incorrect) > 0 else 0.0
+        rank_grade = (
+            "A+ Rank Ready" if overall_readiness >= 75
+            else "B+ Competitive" if overall_readiness >= 55
+            else "B Revision Needed" if overall_readiness >= 40
+            else "C Focus Required"
+        )
+    else:
+        overall_readiness = 0.0
+        overall_accuracy = 0.0
+        rank_grade = "Not Attempted"
 
     # Compute Heatmap
     heatmap_res = get_student_performance_heatmap()
     heatmap_data = heatmap_res.get_json().get("heatmap", [])
 
-    # Identify Drawbacks & Weak Points
+    # Identify Drawbacks & Weak Points (only from real test data)
     drawbacks = []
 
-    # 1. Negative Marking Drawback
-    if total_negative_marks > 2.0:
-        drawbacks.append({
-            "id": "drawback_neg",
-            "title": "Negative Marking Leakage",
-            "severity": "High" if total_negative_marks > 5 else "Medium",
-            "category": "Test Strategy",
-            "metric": f"-{round(total_negative_marks, 1)} marks lost",
-            "rootCause": f"Accumulated {total_incorrect} incorrect answers across {total_tests} tests due to uncalculated guessing.",
-            "correctiveAction": "Implement the 50/50 elimination rule: only attempt uncertain questions when you can confidently eliminate 2 options."
-        })
+    if total_tests > 0:
+        # 1. Negative Marking Drawback
+        if total_negative_marks > 2.0:
+            drawbacks.append({
+                "id": "drawback_neg",
+                "title": "Negative Marking Leakage",
+                "severity": "High" if total_negative_marks > 5 else "Medium",
+                "category": "Test Strategy",
+                "metric": f"-{round(total_negative_marks, 1)} marks lost",
+                "rootCause": f"Accumulated {total_incorrect} incorrect answers across {total_tests} tests due to uncalculated guessing.",
+                "correctiveAction": "Implement the 50/50 elimination rule: only attempt uncertain questions when you can confidently eliminate 2 options."
+            })
 
-    # 2. Subject / Topic specific drawbacks from heatmap
-    for subj in heatmap_data:
-        for top in subj.get("topics", []):
-            if top.get("level") == "Weak" or top.get("percentage", 100) < 45:
-                drawbacks.append({
-                    "id": f"drawback_{subj['subject']}_{top['topic']}",
-                    "title": f"Low Accuracy in {top['topic']}",
-                    "severity": "High" if top.get("percentage", 0) < 35 else "Medium",
-                    "category": subj["subject"],
-                    "metric": f"{top['percentage']}% Accuracy",
-                    "rootCause": f"Scoring below threshold in {subj['subject']} syllabus benchmarks.",
-                    "correctiveAction": f"Review conceptual notes for {top['topic']} and complete 10 topic drills in the Revision Pool."
-                })
-
-    # Default fallback drawback if none found
-    if not drawbacks:
-        drawbacks.append({
-            "id": "drawback_speed",
-            "title": "Speed & Speed-Drill Optimization",
-            "severity": "Low",
-            "category": "Time Management",
-            "metric": "Good Foundation",
-            "rootCause": "Consistent accuracy maintained, now focus on reducing time per question to < 50 seconds.",
-            "correctiveAction": "Practice timed PYQs to improve speed without sacrificing accuracy."
-        })
+        # 2. Subject / Topic specific drawbacks from heatmap
+        for subj in heatmap_data:
+            for top in subj.get("topics", []):
+                if top.get("level") == "Weak" or top.get("percentage", 100) < 45:
+                    drawbacks.append({
+                        "id": f"drawback_{subj['subject']}_{top['topic']}",
+                        "title": f"Low Accuracy in {top['topic']}",
+                        "severity": "High" if top.get("percentage", 0) < 35 else "Medium",
+                        "category": subj["subject"],
+                        "metric": f"{top['percentage']}% Accuracy",
+                        "rootCause": f"Scoring below threshold in {subj['subject']} syllabus benchmarks.",
+                        "correctiveAction": f"Review conceptual notes for {top['topic']} and complete 10 topic drills in the Revision Pool."
+                    })
 
     # Prescriptive Actionable Study Recommendations
-    recommendations = [
-        {
-            "priority": "Immediate",
-            "action": f"Focus on {drawbacks[0]['title'] if drawbacks else 'General Revision'}",
-            "impact": "+4 to +8 Marks Projected"
-        },
-        {
-            "priority": "Daily",
-            "action": "Complete 1 Daily Current Affairs Quiz and 1 Previous Year Paper Drill",
-            "impact": "Maintain GK & Sectional Rhythm"
-        },
-        {
-            "priority": "Weekly",
-            "action": "Take 1 Full-Length Mock Exam under strict exam timer conditions",
-            "impact": "Simulate Exam Endurance"
-        }
-    ]
+    if total_tests > 0:
+        recommendations = [
+            {
+                "priority": "Immediate",
+                "action": f"Focus on {drawbacks[0]['title'] if drawbacks else 'General Revision'}",
+                "impact": "+4 to +8 Marks Projected"
+            },
+            {
+                "priority": "Daily",
+                "action": "Complete 1 Daily Current Affairs Quiz and 1 Previous Year Paper Drill",
+                "impact": "Maintain GK & Sectional Rhythm"
+            },
+            {
+                "priority": "Weekly",
+                "action": "Take 1 Full-Length Mock Exam under strict exam timer conditions",
+                "impact": "Simulate Exam Endurance"
+            }
+        ]
+    else:
+        recommendations = [
+            {
+                "priority": "First Step",
+                "action": "Attempt an assigned test or test series to generate your diagnostic telemetry and accuracy metrics.",
+                "impact": "Activates Personal Analytics"
+            },
+            {
+                "priority": "Daily",
+                "action": "Practice assigned current affairs and subject drills regularly.",
+                "impact": "Consistent Exam Preparation"
+            }
+        ]
 
     return jsonify({
         "kpis": {

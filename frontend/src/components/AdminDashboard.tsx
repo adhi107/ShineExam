@@ -134,7 +134,7 @@ const AdminDashboard: React.FC<Props> = ({ adminName, onLogout }) => {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [savingPassword, setSavingPassword] = useState(false);
-  const { loadTenantBranding } = useTenant();
+  const { tenant, loadTenantBranding } = useTenant();
 
   useEffect(() => {
     const tid = sessionStorage.getItem("activeTenantId") || sessionStorage.getItem("tenantId");
@@ -354,15 +354,31 @@ const AdminDashboard: React.FC<Props> = ({ adminName, onLogout }) => {
         <nav>
           <Nav active={currentView === "dashboard"} icon="dashboard" label="Dashboard" collapsed={isDesktopCollapsed} onClick={() => goMobile("dashboard")} />
           <Nav active={currentView === "users"} icon="users" label="Students" collapsed={isDesktopCollapsed} onClick={() => goMobile("users")} />
-          <Nav active={currentView === "categories"} icon="categories" label="Exam Categories" collapsed={isDesktopCollapsed} onClick={() => goMobile("categories")} />
-          <Nav active={["tests", "create-test", "edit-test"].includes(currentView)} icon="tests" label="Tests" collapsed={isDesktopCollapsed} onClick={() => goMobile("tests")} />
-          <Nav active={currentView === "videos"} icon="videos" label="Videos" collapsed={isDesktopCollapsed} onClick={() => goMobile("videos")} />
-          <Nav active={currentView === "documents"} icon="documents" label="Documents" collapsed={isDesktopCollapsed} onClick={() => goMobile("documents")} />
+          {(!tenant?.enabledModules || tenant?.enabledModules?.onlineExams !== false) && (
+            <Nav active={currentView === "categories"} icon="categories" label="Exam Categories" collapsed={isDesktopCollapsed} onClick={() => goMobile("categories")} />
+          )}
+          {(!tenant?.enabledModules || tenant?.enabledModules?.onlineExams !== false) && (
+            <Nav active={["tests", "create-test", "edit-test"].includes(currentView)} icon="tests" label="Tests" collapsed={isDesktopCollapsed} onClick={() => goMobile("tests")} />
+          )}
+          {(!tenant?.enabledModules || tenant?.enabledModules?.videoClasses !== false) && (
+            <Nav active={currentView === "videos"} icon="videos" label="Videos" collapsed={isDesktopCollapsed} onClick={() => goMobile("videos")} />
+          )}
+          {(!tenant?.enabledModules || tenant?.enabledModules?.learningDocuments !== false) && (
+            <Nav active={currentView === "documents"} icon="documents" label="Documents" collapsed={isDesktopCollapsed} onClick={() => goMobile("documents")} />
+          )}
           <Nav active={currentView === "enrollment"} icon="users" label="Enrollment & Optional" collapsed={isDesktopCollapsed} onClick={() => goMobile("enrollment")} />
-          <Nav active={currentView === "question-bank"} icon="documents" label="Question Bank" collapsed={isDesktopCollapsed} onClick={() => goMobile("question-bank")} />
-          <Nav active={currentView === "current-affairs"} icon="documents" label="Current Affairs" collapsed={isDesktopCollapsed} onClick={() => goMobile("current-affairs")} />
-          <Nav active={currentView === "test-series"} icon="results" label="Test Series" collapsed={isDesktopCollapsed} onClick={() => goMobile("test-series")} />
-          <Nav active={currentView === "announcements"} icon="documents" label="Announcements" collapsed={isDesktopCollapsed} onClick={() => goMobile("announcements")} />
+          {(!tenant?.enabledModules || tenant?.enabledModules?.pyqBank !== false) && (
+            <Nav active={currentView === "question-bank"} icon="documents" label="Question Bank" collapsed={isDesktopCollapsed} onClick={() => goMobile("question-bank")} />
+          )}
+          {(!tenant?.enabledModules || tenant?.enabledModules?.currentAffairs !== false) && (
+            <Nav active={currentView === "current-affairs"} icon="documents" label="Current Affairs" collapsed={isDesktopCollapsed} onClick={() => goMobile("current-affairs")} />
+          )}
+          {(!tenant?.enabledModules || tenant?.enabledModules?.testSeries !== false) && (
+            <Nav active={currentView === "test-series"} icon="results" label="Test Series" collapsed={isDesktopCollapsed} onClick={() => goMobile("test-series")} />
+          )}
+          {(!tenant?.enabledModules || tenant?.enabledModules?.announcements !== false) && (
+            <Nav active={currentView === "announcements"} icon="documents" label="Announcements" collapsed={isDesktopCollapsed} onClick={() => goMobile("announcements")} />
+          )}
           <Nav active={currentView === "results"} icon="results" label="Analytics" collapsed={isDesktopCollapsed} onClick={() => goMobile("results")} />
           <Nav active={currentView === "violations"} icon="violations" label="Violations" collapsed={isDesktopCollapsed} onClick={() => goMobile("violations")} />
           <Nav active={currentView === "audit-logs"} icon="audit" label="Audit Logs" collapsed={isDesktopCollapsed} onClick={() => goMobile("audit-logs")} />

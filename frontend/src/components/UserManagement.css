@@ -1413,46 +1413,62 @@
 
 .batch-card-actions {
   display: flex;
-  gap: 8px;
-  padding-top: 6px;
-  border-top: 1px dashed #f1f5f9;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed #e2e8f0;
+  margin-top: auto;
 }
 
 .btn-batch-filter-action,
 .btn-batch-assign-action {
   flex: 1;
-  padding: 6px 8px;
-  border-radius: 6px;
-  font-size: 11.5px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   font-family: inherit;
-  transition: all 0.15s ease;
-  text-align: center;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  box-sizing: border-box;
 }
 
 .btn-batch-filter-action {
-  background: #f8fafc;
-  color: #475569;
-  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  border: 1.5px solid #cbd5e1;
 }
 
 .btn-batch-filter-action:hover {
-  background: #eff6ff;
-  color: #2563eb;
-  border-color: #93c5fd;
+  background: #f1f5f9;
+  color: #0f172a;
+  border-color: #94a3b8;
+  transform: translateY(-1px);
 }
 
 .btn-batch-assign-action {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  font-weight: 700;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.28), 0 1px 2px rgba(37, 99, 235, 0.16);
+  letter-spacing: 0.01em;
 }
 
 .btn-batch-assign-action:hover {
-  background: #2563eb;
+  background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%);
   color: #ffffff;
-  border-color: #2563eb;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.38);
+  transform: translateY(-1.5px);
+}
+
+.btn-batch-assign-action:active {
+  transform: translateY(0);
+  box-shadow: 0 2px 4px rgba(37, 99, 235, 0.25);
 }
 
 .batch-empty-box {
@@ -1831,88 +1847,165 @@
   background: #fafafa;
 }
 
-.picker-toolbar {
+.in-modal-candidate-picker {
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #ffffff;
   display: flex;
-  gap: 10px;
-  padding: 10px 12px;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
+  flex-direction: column;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.picker-toolbar {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 10px !important;
+  padding: 10px 12px !important;
+  background: #f8fafc !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
 }
 
 .picker-search-input {
-  flex: 1;
-  padding: 7px 12px;
-  font-size: 12.5px;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  outline: none;
+  flex: 1 !important;
+  min-width: 0 !important;
+  height: 38px !important;
+  min-height: 38px !important;
+  max-height: 38px !important;
+  padding: 0 12px !important;
+  font-size: 13px !important;
+  border: 1.5px solid #cbd5e1 !important;
+  border-radius: 8px !important;
+  outline: none !important;
+  background: #ffffff !important;
+  box-sizing: border-box !important;
+}
+
+.picker-search-input:focus {
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 2.5px rgba(37, 99, 235, 0.15) !important;
 }
 
 .picker-select-all-btn {
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  padding: 6px 12px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #475569;
-  cursor: pointer;
+  flex-shrink: 0 !important;
+  height: 38px !important;
+  min-height: 38px !important;
+  padding: 0 14px !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  white-space: nowrap !important;
+  border-radius: 8px !important;
+  border: 1.5px solid #cbd5e1 !important;
+  background: #ffffff !important;
+  color: #1e293b !important;
+  cursor: pointer !important;
+  transition: all 0.15s ease !important;
 }
 
 .picker-select-all-btn:hover {
-  background: #eff6ff;
-  color: #2563eb;
-  border-color: #93c5fd;
+  background: #eff6ff !important;
+  color: #2563eb !important;
+  border-color: #93c5fd !important;
 }
 
 .picker-student-list {
-  max-height: 200px;
+  max-height: 240px;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
+  display: flex !important;
+  flex-direction: column !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
 }
 
+.student-form .picker-student-row,
+.batch-assign-dialog .picker-student-row,
 .picker-student-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 14px;
-  border-bottom: 1px solid #f1f5f9;
-  cursor: pointer;
-  transition: background 0.15s ease;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 12px !important;
+  padding: 10px 14px !important;
+  border-bottom: 1px solid #f1f5f9 !important;
+  cursor: pointer !important;
+  transition: background 0.15s ease !important;
+  background: #ffffff !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+  margin: 0 !important;
 }
 
 .picker-student-row:hover {
-  background: #f8fafc;
+  background: #f8fafc !important;
 }
 
 .picker-student-row.checked {
-  background: #f0fdf4;
+  background: #f0fdf4 !important;
 }
 
+/* Explicitly override generic .student-form input styling for the checkbox */
+.student-form .picker-student-row input[type="checkbox"],
+.batch-assign-dialog .picker-student-row input[type="checkbox"],
+.picker-student-row input[type="checkbox"],
+input.picker-checkbox,
+.picker-checkbox {
+  width: 18px !important;
+  min-width: 18px !important;
+  max-width: 18px !important;
+  height: 18px !important;
+  min-height: 18px !important;
+  max-height: 18px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 1.5px solid #cbd5e1 !important;
+  border-radius: 4px !important;
+  cursor: pointer !important;
+  background-color: #ffffff !important;
+  flex-shrink: 0 !important;
+  accent-color: #2563eb !important;
+  box-shadow: none !important;
+}
+
+.student-form .picker-student-info,
+.batch-assign-dialog .picker-student-info,
 .picker-student-info {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
+  flex: 1 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 2px !important;
+  min-width: 0 !important;
 }
 
 .picker-student-info strong {
-  font-size: 13px;
-  color: #0f172a;
+  font-size: 13.5px !important;
+  color: #0f172a !important;
+  font-weight: 700 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
 }
 
 .picker-student-info span {
-  font-size: 11.5px;
-  color: #64748b;
+  font-size: 11.5px !important;
+  color: #64748b !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
 }
 
 .picker-current-batch {
-  font-size: 11px;
-  font-weight: 600;
-  background: #e2e8f0;
-  color: #475569;
-  padding: 2px 8px;
-  border-radius: 12px;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  background: #f1f5f9 !important;
+  color: #334155 !important;
+  border: 1px solid #e2e8f0 !important;
+  padding: 3px 8px !important;
+  border-radius: 6px !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
 }
 
 /* ── Batch Manager Modal & Dates Styling ───────────────────────────────── */
@@ -2241,19 +2334,34 @@
 
   .batch-card-actions {
     display: flex !important;
-    gap: 8px !important;
+    gap: 10px !important;
     flex-direction: row !important;
+    width: 100% !important;
+    margin-top: 10px !important;
   }
 
-  .btn-batch-filter-action,
   .btn-batch-assign-action {
-    flex: 1 !important;
-    height: 38px !important;
-    min-height: 38px !important;
+    flex: 1.25 !important;
+    min-height: 42px !important;
+    height: 42px !important;
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
-    font-size: 12px !important;
+    font-size: 13px !important;
+    font-weight: 700 !important;
+    border-radius: 9px !important;
+    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3) !important;
+  }
+
+  .btn-batch-filter-action {
+    flex: 0.95 !important;
+    min-height: 42px !important;
+    height: 42px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 12.5px !important;
+    border-radius: 9px !important;
   }
 }
 
@@ -2416,18 +2524,100 @@
     display: flex !important;
     gap: 8px !important;
     width: 100% !important;
+    margin-top: 8px !important;
   }
 
-  .btn-batch-filter-action,
   .btn-batch-assign-action {
-    flex: 1 !important;
-    height: 38px !important;
+    flex: 1.3 !important;
+    min-height: 42px !important;
+    height: 42px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 12.5px !important;
+    font-weight: 700 !important;
+    padding: 0 8px !important;
+    border-radius: 9px !important;
+    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3) !important;
+  }
+
+  .btn-batch-filter-action {
+    flex: 0.9 !important;
+    min-height: 42px !important;
+    height: 42px !important;
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
     font-size: 12px !important;
-    padding: 0 8px !important;
-    box-sizing: border-box !important;
+    padding: 0 6px !important;
+    border-radius: 9px !important;
+  }
+
+  .btn-batch-dest-tag {
+    display: none !important;
+  }
+
+  /* Candidate Picker Mobile Adjustments */
+  .batch-assign-dialog {
+    max-width: 96vw !important;
+    width: 96vw !important;
+    margin: 8px auto !important;
+  }
+
+  .batch-assign-form-body {
+    padding: 16px 14px !important;
+  }
+
+  .picker-toolbar {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 8px !important;
+    padding: 8px !important;
+  }
+
+  .picker-search-input {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    font-size: 12px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    max-height: 36px !important;
+    padding: 0 10px !important;
+  }
+
+  .picker-select-all-btn {
+    flex: 0 0 auto !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 10px !important;
+    font-size: 11.5px !important;
+    white-space: nowrap !important;
+  }
+
+  .picker-student-list {
+    max-height: 220px !important;
+  }
+
+  .picker-student-row {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    padding: 8px 10px !important;
+    gap: 10px !important;
+  }
+
+  .picker-student-info strong {
+    font-size: 13px !important;
+  }
+
+  .picker-student-info span {
+    font-size: 11px !important;
+  }
+
+  .picker-current-batch {
+    font-size: 10px !important;
+    padding: 2px 6px !important;
   }
 
   .student-modal footer {
