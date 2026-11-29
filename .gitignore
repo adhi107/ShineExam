@@ -22,8 +22,21 @@ Thumbs.db
 *.swp
 *.swo
 
-# Mobile & Android
-mobile/
+# Mobile & Android (source must be reviewable and versioned)
+**/.gradle/
+**/local.properties
+**/captures/
+*.jks
+*.keystore
+mobile/.env.*
+!mobile/.env.example
+mobile/portal-android/portal.properties
+mobile/portal-android/portal.development.properties
+deploy/staging/.env
+mobile/portal-android/app/src/debug/res/raw/local_dev_ca.pem
+mobile/portal-android/app/src/debug/res/xml/network_security_config.xml
+mobile/portal-android/app/src/main/assets/web/
+mobile/portal-android/app/src/main/res/drawable/shine_logo.png
 
 # Uploads & Media
 backend/uploads/
@@ -33,4 +46,22 @@ uploads/
 *.mov
 *.avi
 *.mkv
-*.zip
+*.zip
+
+# Local auth/session/tenant-DB/media-access & local-dev files (not for current production server)
+backend/utils/authentication.py
+backend/utils/media_access.py
+backend/utils/tenant_database.py
+backend/services/submission.py
+backend/scripts/configure_local_auth.py
+backend/scripts/inventory_mobile.py
+backend/scripts/local_mobile_dev.py
+backend/scripts/smoke_local_mobile.py
+backend/tests/integration/
+backend/tests/test_app.py
+backend/tests/test_candidate_cache.py
+backend/tests/test_local_auth_configuration.py
+backend/tests/test_secure_sessions.py
+backend/tests/test_submission_session.py
+backend/tests/test_tenant_login.py
+frontend/src/services/api.test.ts

@@ -9,6 +9,7 @@ interface Question {
   id: string;
   type: 'mcq' | 'multiple' | 'text';
   question: string;
+  sourceFormatVersion?: number;
   context?: string;
   contextType?: 'table' | 'passage' | 'graph' | '';
   options?: string[];
@@ -275,6 +276,7 @@ const TestEditor: React.FC<TestEditorProps> = ({ testId, onBack }) => {
           id: q.id || q._id,
           type: q.type,
           question: q.question,
+        sourceFormatVersion: (q as any).sourceFormatVersion,
           context: q.context || '',
           contextType: q.contextType || '',
           options: q.options || [],
@@ -345,6 +347,7 @@ const TestEditor: React.FC<TestEditorProps> = ({ testId, onBack }) => {
         id: `q_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 5)}`,
         type: q.type,
         question: q.question,
+        sourceFormatVersion: (q as any).sourceFormatVersion,
         context: q.context || '',
         contextType: q.contextType || '',
         options: q.options || [],
@@ -442,6 +445,7 @@ const TestEditor: React.FC<TestEditorProps> = ({ testId, onBack }) => {
 
     const nextQuestionId = editingQuestionId || Date.now().toString();
     const newQuestion: Question = {
+      ...(editingQuestionId && questions.find(q => q.id === editingQuestionId)?.sourceFormatVersion === 2 ? { sourceFormatVersion: 2 } : {}),
       id: nextQuestionId,
       type: questionForm.type,
       question: questionForm.question,

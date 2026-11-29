@@ -1,0 +1,7 @@
+# No production values. Do not provision before host/DNS approval.
+STAGING_HOSTNAME=
+STAGING_BIND_IP=
+STAGING_MONGO_ROOT_PASSWORD=
+# Independently generated base64url strings, at least 32 characters each.
+STAGING_MONGO_APP_PASSWORD=
+STAGING_SESSION_SECRET=

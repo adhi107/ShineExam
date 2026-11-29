@@ -27,6 +27,7 @@ export interface SharedParsedQuestion extends VisualContextProps {
   questionNumber?: number;
   type: 'mcq' | 'multiple' | 'text';
   question: string;
+  sourceFormatVersion?: number;
   context?: string;
   contextType?: 'table' | 'passage' | 'graph' | '';
   options?: string[];

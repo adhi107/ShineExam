@@ -249,6 +249,7 @@ const TestBuilder: React.FC<TestBuilderProps> = ({ onBack }) => {
         id: `q_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 5)}`,
         type: q.type,
         question: q.question,
+        sourceFormatVersion: (q as any).sourceFormatVersion,
         context: q.context || '',
         contextType: q.contextType || '',
         options: q.options || [],
@@ -383,6 +384,7 @@ const TestBuilder: React.FC<TestBuilderProps> = ({ onBack }) => {
 
     const nextQuestionId = editingQuestionId || Date.now().toString();
     const newQuestion: Question = {
+      ...(editingQuestionId && questions.find(q => q.id === editingQuestionId)?.sourceFormatVersion === 2 ? { sourceFormatVersion: 2 } : {}),
       id: nextQuestionId,
       type: questionForm.type,
       question: questionForm.question,

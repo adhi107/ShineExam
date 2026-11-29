@@ -1,0 +1,12 @@
+{$STAGING_HOSTNAME} {
+    @backend path /api/* /uploads/*
+    handle @backend {
+        reverse_proxy backend:5001
+    }
+    handle {
+        root * /srv
+        try_files {path} /index.html
+        file_server
+    }
+    header X-Content-Type-Options nosniff
+}

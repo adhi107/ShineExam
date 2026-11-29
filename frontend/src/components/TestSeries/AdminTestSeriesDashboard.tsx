@@ -1,3 +1,4 @@
+import { PdfFrame } from '../PdfPreview';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiDelete, apiGet, apiPost, apiPostForm, apiPut, buildUrl, getAuthHeaders } from "../../services/api";
 import AlertDialog, { AlertVariant } from "../AlertDialog";
@@ -1150,7 +1151,7 @@ function EvalModal({ submission, onClose, onSaved }: {
                   </button>
                 </div>
               </div>
-              <iframe
+              <PdfFrame
                 src={buildUrl(`/admin/test-series/submissions/${submission.id}/download?view=1`)}
                 className="ats-preview-iframe"
                 title="Candidate Answer Sheet Preview"

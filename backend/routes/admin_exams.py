@@ -219,6 +219,7 @@ def create_exam():
             "question_id": str(q.get("question_id") or q.get("id") or ""),
             "type": q.get("type"),
             "question": q.get("question"),
+            **({"sourceFormatVersion": 2} if q.get("sourceFormatVersion") == 2 else {}),
             "context": q.get("context", ""),
             "contextType": q.get("contextType", ""),
             "groupId": q.get("groupId") or q.get("context_id") or q.get("sharedContentId"),
@@ -283,6 +284,11 @@ def create_exam():
 
 @admin_exams_bp.route("/parse-document", methods=["POST"], strict_slashes=False)
 def parse_document_route():
+    # Existing callers keep their original parser and response contract.
+    if request.form.get("parserVersion") == "2":
+        from services.parser_v2.http_api import parse_request
+        return parse_request()
+
 
     if "file" not in request.files:
         return jsonify({"error": "No file uploaded"}), 400
@@ -360,6 +366,7 @@ def get_exam(exam_id: str):
             "_id": str(q.get("_id")),
             "type": q.get("type"),
             "question": q.get("question"),
+            **({"sourceFormatVersion": 2} if q.get("sourceFormatVersion") == 2 else {}),
             "context": q.get("context", ""),
             "contextType": q.get("contextType", ""),
             "groupId": q.get("groupId") or q.get("sharedContentId"),
@@ -517,6 +524,7 @@ def update_exam(exam_id: str):
             "qid": str(q.get("id") or ""),
             "type": q.get("type"),
             "question": q.get("question"),
+            **({"sourceFormatVersion": 2} if q.get("sourceFormatVersion") == 2 else {}),
             "context": q.get("context", ""),
             "contextType": q.get("contextType", ""),
             "groupId": q.get("groupId") or q.get("sharedContentId"),

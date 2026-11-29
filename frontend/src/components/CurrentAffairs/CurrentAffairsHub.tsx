@@ -1,3 +1,4 @@
+import { PdfObject } from '../PdfPreview';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiGet, apiPost, apiPostForm, apiPut, apiDelete, getMediaUrl } from "../../services/api";
 import AlertDialog, { AlertVariant } from "../AlertDialog";
@@ -1746,7 +1747,7 @@ export const CurrentAffairsHub: React.FC<Props> = ({ isAdmin = false, userName =
                       </button>
                     </div>
                   </div>
-                  <object
+                  <PdfObject
                     data={`${previewDoc.url}#view=FitH&toolbar=1&navpanes=0`}
                     type="application/pdf"
                     className="ca-doc-preview-iframe"
@@ -1775,7 +1776,7 @@ export const CurrentAffairsHub: React.FC<Props> = ({ isAdmin = false, userName =
                         </button>
                       </div>
                     </div>
-                  </object>
+                  </PdfObject>
                 </div>
               ) : (
                 <div style={{ padding: 32, textAlign: "center", background: "#ffffff", height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", borderRadius: 8 }}>

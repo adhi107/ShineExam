@@ -1,0 +1,14 @@
+**/node_modules
+**/build
+**/.env
+**/.env.*
+**/uploads
+**/__pycache__
+**/.gradle
+**/*.keystore
+**/*.jks
+.git
+.codex
+.agents
+mobile
+build

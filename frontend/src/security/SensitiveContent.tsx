@@ -95,6 +95,11 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
   // Track in-flight calls to avoid duplicate rapid triggers
   const violationInFlightRef = useRef<boolean>(false);
 
+  useEffect(() => {
+    window.ShineAndroid?.setSensitive(isModuleProtected && !exemptOnSubmit);
+    return () => window.ShineAndroid?.setSensitive(false);
+  }, [isModuleProtected, exemptOnSubmit]);
+
   // Fetch active public security config to check if this module is protected
   useEffect(() => {
     fetch(buildUrl('/public/security/config'))

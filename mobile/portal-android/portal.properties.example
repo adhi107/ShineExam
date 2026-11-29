@@ -1,0 +1,8 @@
+# Public build configuration, never passwords or keys. Copy to portal.properties.
+# The HTTPS origin hosting the existing Flask API. No production fallback.
+portalOrigin=
+environment=staging
+# Set to an existing public privacy policy URL before production release.
+privacyPolicyUrl=
+versionCode=1
+versionName=1.0.0

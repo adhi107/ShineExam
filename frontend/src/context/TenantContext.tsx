@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { apiGet, getMediaUrl } from "../services/api";
 
 export interface TenantInfo {
@@ -133,6 +133,7 @@ function updateDynamicFavicon(logoUrl?: string, tenantName?: string, primaryColo
 }
 
 export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const brandingGeneration = useRef(0);
   const [tenant, setTenantState] = useState<TenantInfo>(() => {
     try {
       const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
@@ -154,6 +155,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
 
   const setTenant = useCallback((info: Partial<TenantInfo>) => {
+    brandingGeneration.current++;
     setTenantState((prev) => {
       const updated = { ...prev, ...info };
       try {
@@ -168,12 +170,13 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const loadTenantBranding = useCallback(async (tenantId?: string) => {
+    const generation = ++brandingGeneration.current;
     const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
     const urlTenant = urlParams ? (urlParams.get("tenant") || urlParams.get("tenantId") || urlParams.get("org") || urlParams.get("t")) : null;
     const activeTid = tenantId || urlTenant || sessionStorage.getItem("activeTenantId") || sessionStorage.getItem("tenantId") || "default";
     try {
       const res = await apiGet<{ branding: TenantInfo }>(`/auth/tenant-branding?tenantId=${encodeURIComponent(activeTid)}`);
-      if (res && res.branding) {
+      if (res && res.branding && generation === brandingGeneration.current) {
         setTenant(res.branding);
       }
     } catch (err) {

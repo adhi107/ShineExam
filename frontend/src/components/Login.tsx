@@ -1,3 +1,4 @@
+import { privacyPolicyUrl } from '../platform/android';
 import React, { useState } from 'react';
 import './Login.css';
 import { apiPost } from "../services/api";
@@ -331,6 +332,7 @@ const Login: React.FC<LoginProps> = ({ onLogin, defaultRole = 'answerer' }) => {
         </div>
 
         <div className="login-footer">
+          {privacyPolicyUrl() && <p><a href={privacyPolicyUrl()} target="_blank" rel="noreferrer">Privacy policy</a></p>}
           {isSuperAdmin ? (
             <a
               href="/login"

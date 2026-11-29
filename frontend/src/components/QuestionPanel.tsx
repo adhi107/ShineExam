@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import './QuestionPanel.css';
 import { VisualContentRenderer } from './VisualContentRenderer';
+import { SourceText } from './SourceText';
 import EssayAnswerUploader from './Essay/EssayAnswerUploader';
 
 interface Question {
   id: string | number;
   question: string;
+  sourceFormatVersion?: number;
   type?: string;
   options?: string[];
   correctAnswer?: string | string[];
@@ -32,7 +34,7 @@ interface QuestionPanelProps {
   userId?: string;
 }
 
-const renderFormattedContent = (content: string) => {
+export const renderFormattedContent = (content: string, sourceImages = false) => {
   if (!content || !content.trim()) return null;
 
   const lines = content.split('\n');
@@ -59,7 +61,7 @@ const renderFormattedContent = (content: string) => {
     const bodyRows: string[][] = [];
 
     rawBodyRows.forEach((row) => {
-      if (numCols > 1 && row.length === numCols) {
+      if (!sourceImages && numCols > 1 && row.length === numCols) {
         const lastCell = row[row.length - 1];
         const tokens = lastCell.trim().split(/\s+/);
         if (tokens.length >= numCols) {
@@ -81,7 +83,7 @@ const renderFormattedContent = (content: string) => {
           <thead>
             <tr>
               {headerRow.map((cell, idx) => (
-                <th key={idx}>{cell}</th>
+                <th key={idx}>{sourceImages ? <SourceText text={cell} /> : cell}</th>
               ))}
             </tr>
           </thead>
@@ -90,7 +92,7 @@ const renderFormattedContent = (content: string) => {
               {bodyRows.map((row, rIdx) => (
                 <tr key={rIdx}>
                   {row.map((cell, cIdx) => (
-                    <td key={cIdx}>{cell}</td>
+                    <td key={cIdx}>{sourceImages ? <SourceText text={cell} /> : cell}</td>
                   ))}
                 </tr>
               ))}
@@ -103,6 +105,10 @@ const renderFormattedContent = (content: string) => {
 
   lines.forEach((line, idx) => {
     const trimmed = line.trim();
+    if (sourceImages && trimmed.includes('|') && (lines[idx-1]?.includes('|') || lines[idx+1]?.includes('|'))) {
+      tableBuffer.push(line);
+      return;
+    }
 
     // Universal image extraction: base64, markdown img, http URL, or graph tag
     let extractedImgUrl = '';
@@ -166,7 +172,7 @@ const renderFormattedContent = (content: string) => {
           const isDirHeader = /^(?:Directions|Read the following|Consider the|Study the)/i.test(trimmed);
           blocks.push(
             <div key={`txt-${idx}`} className={`q-paragraph-line ${isDirHeader ? 'direction-header-line' : ''}`}>
-              {trimmed}
+              {sourceImages ? <SourceText text={trimmed} /> : trimmed}
             </div>
           );
         }
@@ -304,7 +310,7 @@ const QuestionPanel: React.FC<QuestionPanelProps> = ({
               }}
             >
               <span className="option-letter-badge">{letter}</span>
-              <span className="tcs-option-val">{option}</span>
+              <span className="tcs-option-val">{question.sourceFormatVersion === 2 ? <SourceText text={option} /> : option}</span>
             </div>
           );
         })}
@@ -319,7 +325,7 @@ const QuestionPanel: React.FC<QuestionPanelProps> = ({
         <p className="note-text">ⓘ Select one or more correct options</p>
       )}
 
-      <div className="q-prompt-statement">{renderFormattedContent(fullText)}</div>
+      <div className="q-prompt-statement">{renderFormattedContent(fullText, question.sourceFormatVersion === 2)}</div>
 
       {renderOptions()}
 
@@ -381,7 +387,7 @@ const QuestionPanel: React.FC<QuestionPanelProps> = ({
   /* ─── Context / Directions Pane Content ─── */
   const renderContextContent = () => (
     <div className="context-content-inner">
-      {contextText && renderFormattedContent(contextText)}
+      {contextText && renderFormattedContent(contextText, question.sourceFormatVersion === 2)}
       <VisualContentRenderer
         visualReferences={question.visualReferences}
         imageReference={question.imageReference}

@@ -1,0 +1,80 @@
+plugins { id 'com.android.application' }
+
+def portalConfig = new Properties()
+def configFile = rootProject.file(project.findProperty('shineConfig') ?: 'portal.properties')
+if (configFile.exists()) configFile.withInputStream { portalConfig.load(it) }
+def origin = System.getenv('SHINE_PORTAL_ORIGIN') ?: portalConfig.getProperty('portalOrigin', '')
+def environment = System.getenv('SHINE_ENVIRONMENT') ?: portalConfig.getProperty('environment', 'staging')
+def privacy = System.getenv('SHINE_PRIVACY_POLICY_URL') ?: portalConfig.getProperty('privacyPolicyUrl', '')
+def portalMode = portalConfig.getProperty('portalMode', 'bundled')
+def quoted = { value -> '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"' }
+def signingValue = { name -> System.getenv(name) ?: project.findProperty(name) }
+
+android {
+    namespace 'com.shineexam.portal'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.shineexam.portal'
+        minSdk 24
+        targetSdk 36
+        versionCode Integer.parseInt(portalConfig.getProperty('versionCode', '1'))
+        versionName portalConfig.getProperty('versionName', '1.0.0')
+        buildConfigField 'String', 'PORTAL_ORIGIN', quoted(origin.replaceAll('/+$', ''))
+        buildConfigField 'String', 'ENVIRONMENT', quoted(environment)
+        buildConfigField 'String', 'PRIVACY_POLICY_URL', quoted(privacy)
+        buildConfigField 'String', 'PORTAL_MODE', quoted(portalMode)
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        release {
+            if (signingValue('SHINE_RELEASE_STORE_FILE')) {
+                storeFile file(signingValue('SHINE_RELEASE_STORE_FILE'))
+                storePassword signingValue('SHINE_RELEASE_STORE_PASSWORD')
+                keyAlias signingValue('SHINE_RELEASE_KEY_ALIAS')
+                keyPassword signingValue('SHINE_RELEASE_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix portalMode == 'existing-web' ? '.connected' : (environment == 'development' ? '.dev' : '.staging')
+            versionNameSuffix portalMode == 'existing-web' ? '-connected' : (environment == 'development' ? '-dev' : '-staging')
+        }
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.register('validatePortalRelease') {
+    doLast {
+        if (portalMode != 'bundled') throw new GradleException('Existing-server compatibility mode is a debug validation build, not an approved production release')
+        def parsed = new URI(origin)
+        if (parsed.scheme != 'https' || !parsed.host || parsed.rawPath && parsed.rawPath != '/' || parsed.query || parsed.fragment || parsed.userInfo) {
+            throw new GradleException('SHINE_PORTAL_ORIGIN must be an HTTPS origin without a path, credentials, query or fragment')
+        }
+        if (parsed.host.endsWith('.example') || parsed.host in ['localhost', '127.0.0.1']) throw new GradleException('Configure an owned release API origin')
+        if (environment != 'production') throw new GradleException('Production environment must be explicitly selected')
+        if (!privacy.startsWith('https://') || new URI(privacy).host.endsWith('.example')) throw new GradleException('A real HTTPS privacy policy URL is required')
+        if (!file('src/main/assets/web/index.html').exists()) throw new GradleException('Run node mobile/scripts/prepare-portal.cjs first')
+        ['SHINE_RELEASE_STORE_FILE', 'SHINE_RELEASE_STORE_PASSWORD', 'SHINE_RELEASE_KEY_ALIAS', 'SHINE_RELEASE_KEY_PASSWORD'].each {
+            if (!signingValue(it)) throw new GradleException('Missing release signing setting: ' + it)
+        }
+        def metadata = new groovy.json.JsonSlurper().parse(file('src/main/assets/web/shine-build.json'))
+        if (metadata.sourceHash != rootProject.file('portal-source.sha256').text.trim()) throw new GradleException('Web asset manifest mismatch')
+        exec {
+            workingDir rootProject.file('../..')
+            commandLine 'node', 'mobile/scripts/prepare-portal.cjs', '--verify'
+        }
+    }
+}
+tasks.configureEach { task ->
+    if (task.name == 'preReleaseBuild') task.dependsOn('validatePortalRelease')
+}

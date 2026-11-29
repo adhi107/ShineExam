@@ -1,0 +1,52 @@
+# Proposal only. Provision ONLY on the approved isolated staging host.
+name: shine-isolated-staging
+services:
+  mongo:
+    image: mongo:8.0
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: staging_root
+      MONGO_INITDB_ROOT_PASSWORD: ${STAGING_MONGO_ROOT_PASSWORD:?Set a separate staging root password}
+      MONGO_INITDB_DATABASE: shine_staging
+      STAGING_MONGO_APP_PASSWORD: ${STAGING_MONGO_APP_PASSWORD:?Set a URL-safe staging application password}
+    volumes:
+      - mongo_data:/data/db
+      - ./mongo-init.js:/docker-entrypoint-initdb.d/01-application.js:ro
+    networks: [database]
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --eval, "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+  backend:
+    build: ../../backend
+    environment:
+      MONGO_URI: mongodb://staging_application:${STAGING_MONGO_APP_PASSWORD:?Required}@mongo:27017/shine_staging?authSource=shine_staging
+      DB_NAME: shine_staging
+      SHINE_SESSION_SECRET: ${STAGING_SESSION_SECRET:?Set a separate random staging session secret}
+      SHINE_COOKIE_SECURE: "true"
+      SHINE_AUTO_SEED: "false"
+      CORS_ORIGINS: https://${STAGING_HOSTNAME:?An approved staging hostname is required}
+    volumes: [uploads:/app/uploads]
+    networks: [database, portal]
+    depends_on:
+      mongo: {condition: service_healthy}
+  gateway:
+    build:
+      context: ../..
+      dockerfile: deploy/staging/Gateway.Dockerfile
+    environment:
+      STAGING_HOSTNAME: ${STAGING_HOSTNAME:?Required}
+    ports:
+      - "${STAGING_BIND_IP:?Approved isolated host IP required}:80:80"
+      - "${STAGING_BIND_IP:?Approved isolated host IP required}:443:443"
+    volumes: [tls_data:/data, tls_config:/config]
+    networks: [portal]
+    depends_on: [backend]
+networks:
+  database: {internal: true}
+  portal: {}
+volumes:
+  mongo_data: {}
+  uploads: {}
+  tls_data: {}
+  tls_config: {}

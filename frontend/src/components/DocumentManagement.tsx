@@ -1,3 +1,4 @@
+import { PdfFrame, PdfObject } from './PdfPreview';
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { apiDelete, apiGet, apiPost, apiPostForm, buildUrl } from "../services/api";
 import { normalizeSearchText } from "../utils/filterUtils";
@@ -648,18 +649,18 @@ const DocumentManagement: React.FC = () => {
                             Open Reader ↗
                           </a>
                         </div>
-                        <object
+                        <PdfObject
                           data={`${docBlobUrl}#view=FitH&toolbar=1&navpanes=0`}
                           type="application/pdf"
                           className="doc-preview-frame"
                         >
-                          <iframe
+                          <PdfFrame
                             src={`${docBlobUrl}#view=FitH&toolbar=1&navpanes=0`}
                             title={previewDoc.title}
                             className="doc-preview-frame"
                             scrolling="yes"
                           />
-                        </object>
+                        </PdfObject>
                       </div>
                     );
                   }

@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import './ParserPreviewModal.css';
 import { VisualContentRenderer } from './VisualContentRenderer';
+import { SourceText } from './SourceText';
+import { renderFormattedContent } from './QuestionPanel';
 
 export interface ParsedQuestion {
   id: string;
@@ -22,8 +24,12 @@ export interface ParsedQuestion {
   visualId?: string;
   mappingStatus?: string;
   mappingConfidence?: string;
-  validationStatus?: 'passed' | 'failed';
+  validationStatus?: 'passed' | 'failed' | 'NEEDS_REVIEW' | 'FAILED';
   validationError?: string;
+  extractionWarnings?: string[];
+  sourcePageImage?: string;
+  ocrConfidence?: number;
+  sourceFormatVersion?: number;
 }
 
 export interface ParseStats {
@@ -60,7 +66,7 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
   const [activeTab, setActiveTab] = useState<'all' | 'needs_review' | 'chart' | 'table' | 'text'>('all');
 
   const filteredQuestions = questions.filter((q) => {
-    if (activeTab === 'needs_review') return q.validationStatus === 'failed';
+    if (activeTab === 'needs_review') return q.validationStatus !== 'passed';
     if (activeTab === 'chart') return q.contextType === 'graph' || !!q.chartData;
     if (activeTab === 'table') return q.contextType === 'table' || !!q.tableData;
     if (activeTab === 'text') return !q.contextType && !q.chartData && !q.tableData;
@@ -74,8 +80,8 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
           ? {
               ...q,
               correctAnswer: newCorrectAns,
-              validationStatus: 'passed',
-              validationError: '',
+              validationStatus: q.extractionWarnings?.length ? 'failed' : 'passed',
+              validationError: q.extractionWarnings?.join('; ') || '',
             }
           : q
       )
@@ -84,7 +90,7 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
 
   const totalQuestionsCount = questions.length;
   const passedCount = questions.filter((q) => q.validationStatus === 'passed').length;
-  const needsReviewCount = questions.filter((q) => q.validationStatus === 'failed').length;
+  const needsReviewCount = questions.filter((q) => q.validationStatus !== 'passed').length;
 
   return (
     <div className="parser-preview-overlay">
@@ -190,7 +196,7 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
           ) : (
             filteredQuestions.map((q, index) => {
               const qNum = q.questionNumber || index + 1;
-              const isFailed = q.validationStatus === 'failed';
+              const isFailed = q.validationStatus !== 'passed';
 
               return (
                 <div key={q.id || index} className={`preview-question-card ${isFailed ? 'failed' : ''}`}>
@@ -207,7 +213,15 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
                     </div>
                   )}
 
+                  {q.sourcePageImage && (
+                    <details style={{ margin: '0.75rem 0' }}>
+                      <summary>Compare with original scan (admin review only)</summary>
+                      <img src={q.sourcePageImage} alt={`Original source page for question ${qNum}`} loading="lazy" style={{ maxWidth: '100%', maxHeight: 600, objectFit: 'contain' }} />
+                    </details>
+                  )}
+
                   {/* Render Visual Content / Chart if available */}
+                  {q.context && <div className="preview-source-context">{renderFormattedContent(q.context, true)}</div>}
                   {(q.chartData || q.tableData || q.imageReference || (q.visualReferences && q.visualReferences.length > 0) || q.contextType === 'graph' || q.contextType === 'table') && (
                     <VisualContentRenderer
                       chartData={q.chartData}
@@ -224,7 +238,7 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
 
                   {/* Question Stem */}
                   <div className="q-stem-text" style={{ fontSize: '0.95rem', fontWeight: 600, color: '#0f172a', margin: '0.75rem 0' }}>
-                    {q.question}
+                    <SourceText text={q.question} />
                   </div>
 
                   {/* Options */}
@@ -240,7 +254,7 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
                         return (
                           <div key={optIdx} className={`preview-option-item ${isCorrect ? 'correct' : ''}`}>
                             <span>
-                              <strong>{optLabel})</strong> {opt}
+                              <strong>{optLabel})</strong> <SourceText text={opt} />
                             </span>
                             {isCorrect && <span>✓ Correct Answer</span>}
                           </div>
@@ -268,7 +282,7 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
                             cursor: 'pointer',
                           }}
                         >
-                          {String.fromCharCode(65 + optIdx)}) {opt}
+                          {String.fromCharCode(65 + optIdx)}) <SourceText text={opt} />
                         </button>
                       ))}
                     </div>

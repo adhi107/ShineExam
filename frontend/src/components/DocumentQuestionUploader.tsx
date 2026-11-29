@@ -19,6 +19,7 @@ interface Question {
   chartData?: any;
   tableData?: any;
   validationStatus?: 'passed' | 'failed';
+  sourceFormatVersion?: number;
   validationError?: string;
 }
 
@@ -67,6 +68,7 @@ export const DocumentQuestionUploader: React.FC<DocumentQuestionUploaderProps> =
 
       const formData = new FormData();
       formData.append('file', selectedFile);
+      formData.append('parserVersion', '2');
 
       const res = await apiPostForm<{
         success: boolean;
@@ -86,7 +88,7 @@ export const DocumentQuestionUploader: React.FC<DocumentQuestionUploaderProps> =
           passageBased: 0,
           imagesCount: 0,
           validationPassed: res.questions.filter((q) => q.validationStatus === 'passed').length,
-          needsReview: res.questions.filter((q) => q.validationStatus === 'failed').length,
+          needsReview: res.questions.filter((q) => q.validationStatus !== 'passed').length,
         };
 
         setPreviewData({
@@ -122,7 +124,7 @@ export const DocumentQuestionUploader: React.FC<DocumentQuestionUploaderProps> =
       onParsed(
         {
           sections: previewData.sections,
-          questions: approvedQuestions as Question[],
+          questions: approvedQuestions.map(({ sourcePageImage, ...question }) => ({ ...question, validationStatus: question.validationStatus === 'passed' ? 'passed' : 'failed' })) as Question[],
         },
         uploadMode
       );
@@ -146,7 +148,7 @@ export const DocumentQuestionUploader: React.FC<DocumentQuestionUploaderProps> =
           <span className="doc-uploader-badge">AI MULTIMODAL PARSER</span>
           <h4>Upload Questions & Answers Document / Diagrams</h4>
           <p>
-            Upload a document or image file (PDF, Word DOCX, PNG, JPG, WEBP, TXT, Excel XLSX/CSV or JSON). Bar graphs, line graphs, pie charts, tables, questions, options, and answer keys will be parsed automatically!
+            Upload PDF, Word, PowerPoint, Excel, CSV, TXT, JSON or image files. Review extracted questions, images, tables and answer keys before importing. Scanned papers use OCR and require source verification.
           </p>
         </div>
       </div>
@@ -163,7 +165,7 @@ export const DocumentQuestionUploader: React.FC<DocumentQuestionUploaderProps> =
         <input
           type="file"
           id="doc-upload-input"
-          accept=".pdf,.docx,.txt,.csv,.xlsx,.xls,.json,.png,.jpg,.jpeg,.webp,.svg,.gif"
+          accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.csv,.xlsx,.xls,.json,.png,.jpg,.jpeg,.webp,.svg,.gif,.bmp,.tif,.tiff"
           onChange={handleFileChange}
           style={{ display: 'none' }}
         />

@@ -1,3 +1,4 @@
+import { PdfFrame } from '../PdfPreview';
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { apiPostForm } from "../../services/api";
 import "./EssayAnswerUploader.css";
@@ -550,7 +551,7 @@ export const EssayAnswerUploader: React.FC<EssayAnswerUploaderProps> = ({
                   />
                 </div>
               ) : isPdfFile(previewAttachment) ? (
-                <iframe
+                <PdfFrame
                   src={`${previewAttachment.url}#toolbar=0`}
                   title={previewAttachment.name}
                   className="preview-pdf-frame"

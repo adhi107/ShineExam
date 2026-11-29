@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef, useCallback } from "react";
+import { examDraftStorage } from "../platform/android";
 import QuestionPanel from "./QuestionPanel";
 import QuestionNavigator from "./QuestionNavigator";
 import TestDetails from "./TestDetails";
@@ -84,7 +85,7 @@ const TestInterface: React.FC<TestInterfaceProps> = ({
   onExit,
 }) => {
   // ── Unique storage key per exam + user ──────────────────────────────────
-  const STORAGE_KEY = `shine_exam_progress_${examId}_${userId}`;
+  const STORAGE_KEY = `shine_exam_progress_${sessionStorage.getItem('tenantId') || 'default'}_${examId}_${userId}`;
 
   const getInitialAnswer = (question: Question): string | string[] => {
     if (question.type === "ordering") return [];
@@ -95,7 +96,7 @@ const TestInterface: React.FC<TestInterfaceProps> = ({
   // ── Try to restore saved progress from sessionStorage ──────────────────
   const getSavedProgress = () => {
     try {
-      const raw = sessionStorage.getItem(STORAGE_KEY);
+      const raw = examDraftStorage.getItem(STORAGE_KEY);
       if (!raw) return null;
       const saved = JSON.parse(raw);
       // Only restore if the exam hasn't already been submitted
@@ -106,7 +107,7 @@ const TestInterface: React.FC<TestInterfaceProps> = ({
     }
   };
 
-  const saved = getSavedProgress();
+  const [saved] = useState(getSavedProgress);
 
   const [testStep, setTestStepRaw] = useState<"details" | "instructions" | "exam" | "confirm" | "submitted">(
     saved?.testStep === 'exam' ? 'exam' : 'details'
@@ -130,7 +131,7 @@ const TestInterface: React.FC<TestInterfaceProps> = ({
   // Wrap setTestStep to also clear storage on submission
   const setTestStep = useCallback((step: "details" | "instructions" | "exam" | "confirm" | "submitted") => {
     if (step === 'submitted') {
-      try { sessionStorage.removeItem(STORAGE_KEY); } catch {}
+      try { examDraftStorage.removeItem(STORAGE_KEY); } catch {}
     }
     setTestStepRaw(step);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -190,6 +191,13 @@ const TestInterface: React.FC<TestInterfaceProps> = ({
           setAttemptId(res.attemptId);
         }
         if (res?.isResume) {
+          // An Android process can stop after an offline edit. Its encrypted
+          // checkpoint must not be overwritten by an older cloud checkpoint.
+          if (saved?.attemptId === res.attemptId && saved.savedAt > Date.parse(res.updatedAt || '1970-01-01T00:00:00Z')) {
+            setTestStep('exam');
+            setResumedBanner('Restored your saved answers. Reconnecting to synchronize progress.');
+            return;
+          }
           // Cloud resume: restore answers, question position, remaining time and question times
           const serverAnswers = res.answers || [];
           if (serverAnswers.length > 0) {
@@ -232,16 +240,45 @@ const TestInterface: React.FC<TestInterfaceProps> = ({
     };
     initServerAttempt();
     return () => { isMounted = false; };
-  }, [examId, userId, duration, questions]);
+  }, [examId, userId, duration, questions, saved, setTestStep]);
 
   // ── Persist progress to sessionStorage & cloud on every change ─────────────────
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestSubmit = useRef<() => void>(() => {});
+  const lastCloudSaveRef = useRef(0);
+  const cloudSaveInFlight = useRef(false);
+  const checkpointOnBackground = useRef<() => void>(() => {});
+  checkpointOnBackground.current = () => {
+    if (testStep !== 'exam' && testStep !== 'confirm') return;
+    try {
+      examDraftStorage.setItem(STORAGE_KEY, JSON.stringify({
+        savedAt: Date.now(), attemptId, testStep: 'exam', currentQuestionIndex,
+        currentSection, timeLeft, answers, visited: Array.from(visited), questionTimes,
+      }));
+    } catch (error) { console.warn('Unable to checkpoint assessment', error); }
+  };
+  useEffect(() => {
+    const flush = () => checkpointOnBackground.current();
+    const visibility = () => { if (document.hidden) flush(); };
+    const reconnect = () => { lastCloudSaveRef.current = 0; };
+    window.addEventListener('shine:background', flush);
+    window.addEventListener('online', reconnect);
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      flush();
+      window.removeEventListener('shine:background', flush);
+      window.removeEventListener('online', reconnect);
+      document.removeEventListener('visibilitychange', visibility);
+    };
+  }, []);
   useEffect(() => {
     if (testStep !== 'exam') return; // Only persist during active exam
     if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
     persistTimerRef.current = setTimeout(() => {
       try {
-        sessionStorage.setItem(STORAGE_KEY, JSON.stringify({
+        try { examDraftStorage.setItem(STORAGE_KEY, JSON.stringify({
+          savedAt: Date.now(),
+          attemptId,
           testStep,
           currentQuestionIndex,
           currentSection,
@@ -250,9 +287,13 @@ const TestInterface: React.FC<TestInterfaceProps> = ({
           answers,
           visited: Array.from(visited),
           questionTimes,
-        }));
+        })); } catch (error) { console.warn('Local checkpoint unavailable; continuing cloud save', error); }
 
-        // Cloud auto-save
+        // Keep local edits durable while limiting cloud heartbeats. Mutations
+        // are never retried against a different or fabricated attempt.
+        if (cloudSaveInFlight.current || Date.now() - lastCloudSaveRef.current < 5000) return;
+        cloudSaveInFlight.current = true;
+        lastCloudSaveRef.current = Date.now();
         apiPost("/answerer/attempts/save", {
           attemptId: attemptId || "current",
           examId,
@@ -265,7 +306,7 @@ const TestInterface: React.FC<TestInterfaceProps> = ({
           currentQuestionIndex,
           currentSection,
           questionTimes,
-        }).catch(() => {});
+        }).catch(() => { lastCloudSaveRef.current = 0; }).finally(() => { cloudSaveInFlight.current = false; });
       } catch {
         // storage full or unavailable
       }
@@ -332,7 +373,7 @@ const TestInterface: React.FC<TestInterfaceProps> = ({
             handleNextSection();
             return 0;
           } else {
-            handleSubmitExam();
+            latestSubmit.current();
             return 0;
           }
         }
@@ -383,8 +424,11 @@ const TestInterface: React.FC<TestInterfaceProps> = ({
 
   const [, setResult] = useState<ResultPayload | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const submissionInFlight = useRef(false);
 
   const handleSubmitExam = async () => {
+    if (submissionInFlight.current) return;
+    submissionInFlight.current = true;
     setSubmitting(true);
     try {
       const res = await apiPost<any>("/answerer/attempts/submit", {
@@ -413,9 +457,12 @@ const TestInterface: React.FC<TestInterfaceProps> = ({
         alert(msg);
       }
     } finally {
+      submissionInFlight.current = false;
       setSubmitting(false);
     }
   };
+
+  latestSubmit.current = () => { void handleSubmitExam(); };
 
   const handleConfirmPause = async () => {
     setPausing(true);
