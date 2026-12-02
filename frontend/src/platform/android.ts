@@ -34,7 +34,7 @@ export function installSessionTransport(apiBase: string) {
   const originalFetch = window.fetch.bind(window);
   window.fetch = (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, window.location.href);
-    const apiOrigin = new URL(apiBase).origin;
+    const apiOrigin = new URL(apiBase, window.location.href).origin;
     const isApi = url.origin === apiOrigin && (url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/'));
     if (!isApi) return originalFetch(input, init);
     const headers = new Headers(init?.headers || (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined));
