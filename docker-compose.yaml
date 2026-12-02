@@ -8,9 +8,12 @@ services:
     network_mode: "host"
     env_file:
       - ./backend/.env
+    environment:
+      SHINE_SESSION_SECRET_PATH: /var/lib/shine/session-keys/signing-key
     volumes:
       # Persistent host-bind mount: all uploaded videos, PDFs, and handouts stay permanently on the host disk
       - ./backend/uploads:/app/uploads
+      - shine_session_keys:/var/lib/shine/session-keys
 
   exam-portal-frontend:
     build: ./frontend
@@ -21,3 +24,6 @@ services:
       - ./frontend/.env
     depends_on:
       - exam-portal-backend
+
+volumes:
+  shine_session_keys: {}

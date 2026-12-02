@@ -61,6 +61,40 @@ def test_real_login_and_tenant_scope(real_system):
     assert s.app.test_client().get("/api/admin/exams", headers=s.login()).status_code == 403
 
 
+def test_persisted_signing_key_allows_legacy_login(real_system, monkeypatch, tmp_path):
+    from config.session_secret import configure_session_secret
+
+    system = real_system
+    legacy_user = {
+        "userId": "legacy-student",
+        "role": "answerer",
+        "password": "legacy-fixture-password",
+        "isActive": True,
+    }
+    user_id = system.db.users.insert_one(legacy_user.copy()).inserted_id
+    monkeypatch.setenv("SHINE_SESSION_SECRET_PATH", str(tmp_path / "signing-key"))
+    monkeypatch.setenv("SHINE_MIGRATE_LEGACY_PASSWORDS", "false")
+    monkeypatch.delenv("SHINE_SESSION_SECRET")
+
+    client = system.app.test_client()
+    assert client.post("/api/auth/login", json={}).status_code == 503
+
+    configure_session_secret()
+    response = client.post("/api/auth/login", json={
+        "userId": legacy_user["userId"], "password": legacy_user["password"], "tenantId": "default",
+    })
+    assert response.status_code == 200
+
+    monkeypatch.delenv("SHINE_SESSION_SECRET")
+    configure_session_secret()
+    session = client.get("/api/auth/session")
+    assert session.status_code == 200
+    assert session.json["user"]["userId"] == legacy_user["userId"]
+    saved_user = system.db.users.find_one({"_id": user_id}, {"_id": 0})
+    assert saved_user.pop("lastLoginAt")
+    assert saved_user == legacy_user
+
+
 @pytest.mark.parametrize("series", [False, True])
 def test_multiprocess_submissions_are_immutable(real_system, series):
     s = real_system; attempt, question = seed_attempt(s, series)

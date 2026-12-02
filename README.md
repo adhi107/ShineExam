@@ -166,6 +166,8 @@ To launch the entire platform stack (Frontend + Backend + MongoDB) via Docker Co
 docker-compose up --build -d
 ```
 
+The backend uses a valid `SHINE_SESSION_SECRET` from `backend/.env` when supplied. Otherwise Docker Compose generates a signing key and stores it in the `shine_session_keys` volume so sessions survive backend rebuilds and restarts.
+
 ---
 
 ## 🔒 Security & Performance Guidelines
