@@ -19,6 +19,23 @@ test('session cookies accompany the configured API including raw upload requests
   expect(fetchMock.mock.calls[2][1]).toBeUndefined();
 });
 
+test.each(['/api', ''])('the browser can start with a same-origin API base of %p', async (apiBase) => {
+  const fetchMock = jest.fn().mockResolvedValue({ ok: true });
+  sessionStorage.setItem('tenantId', 'A');
+  window.fetch = fetchMock;
+  installSessionTransport(apiBase);
+
+  await window.fetch('/api/public/security/config');
+  await window.fetch('/api/auth/session');
+  await window.fetch('https://other.test/api/auth/session');
+
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(fetchMock.mock.calls[0][0]).toBe('/api/public/security/config');
+  expect(fetchMock.mock.calls[0][1].headers.get('X-Tenant-Id')).toBe('A');
+  expect(fetchMock.mock.calls[1][1].credentials).toBe('include');
+  expect(fetchMock.mock.calls[2][1]).toBeUndefined();
+});
+
 test('Android checkpoints use the encrypted native store and report persistence failures', () => {
   const bridge = {
     setSensitive: jest.fn(), saveDownload: jest.fn(), getDraft: jest.fn().mockReturnValue('{"answers":[]}'),
