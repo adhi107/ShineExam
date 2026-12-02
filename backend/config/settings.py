@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 class Settings:
+    ERROR_LOG_ENABLED: bool = os.getenv("BACKEND_ERROR_LOG_ENABLED", "false").lower() == "true"
     MONGO_URI: str = os.getenv("MONGO_URI", "mongodb://localhost:27017/shine")
     DB_NAME: str = os.getenv("DB_NAME", "shine")
     CORS_ORIGINS: str = os.getenv(

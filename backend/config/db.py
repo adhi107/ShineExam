@@ -10,6 +10,11 @@ _index_lock = threading.Lock()
 def get_client() -> MongoClient:
     global _client
     if _client is None:
+        options = {}
+        if settings.ERROR_LOG_ENABLED:
+            from utils.error_diagnostics import MongoErrorListener
+
+            options["event_listeners"] = [MongoErrorListener()]
         _client = MongoClient(
             settings.MONGO_URI,
             serverSelectionTimeoutMS=3000,
@@ -19,6 +24,7 @@ def get_client() -> MongoClient:
             socketTimeoutMS=20000,
             connect=False,
             retryWrites=True,
+            **options,
         )
     return _client
 
@@ -56,9 +62,12 @@ def ensure_indexes(db) -> None:
             db.security_sessions.create_index([("userId", ASCENDING)], background=True)
 
             _indexes_initialized = True
-        except Exception:
-            # Non-blocking if running offline or read-only replica
-            pass
+        except Exception as error:
+            # Index failure remains non-blocking for the primary request.
+            if settings.ERROR_LOG_ENABLED:
+                from utils.error_diagnostics import record_exception
+
+                record_exception(error, "Database index initialization failed", kind="database")
 
 def get_db():
     global _db

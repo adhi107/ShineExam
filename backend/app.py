@@ -56,7 +56,15 @@ def create_app() -> Flask:
     )
     logging.getLogger("werkzeug").setLevel(logging.INFO)
 
-    app = Flask(__name__)
+    if settings.ERROR_LOG_ENABLED:
+        from utils.error_diagnostics import DiagnosticsFlask, error_journal, record_api_failure
+
+        app = DiagnosticsFlask(__name__)
+        app.after_request(record_api_failure)
+        with app.app_context():
+            error_journal().prune()
+    else:
+        app = Flask(__name__)
 
     # Allow the configured Shine Exam frontend origins.
     origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
