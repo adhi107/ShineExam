@@ -57,18 +57,30 @@ class SimpleTTLCache:
             elif key in self._cache:
                 del self._cache[key]
 
+    def invalidate_suffix(self, suffix: str) -> None:
+        with self._lock:
+            for key in list(self._cache):
+                if key.endswith(suffix):
+                    del self._cache[key]
+
 
 # Global user status cache (15-second TTL)
 user_status_cache = SimpleTTLCache(default_ttl_seconds=15, max_entries=10000)
 
+def _status_key(user_id: str) -> str:
+    from flask import has_request_context, g
+    tenant_id = getattr(g, "tenant_id", "default") if has_request_context() else "default"
+    return f"user_status:{tenant_id}:{user_id}"
+
+
 def get_cached_user_status(user_id: str) -> Optional[Dict[str, Any]]:
-    return user_status_cache.get(f"user_status:{user_id}")
+    return user_status_cache.get(_status_key(user_id))
 
 def set_cached_user_status(user_id: str, status_dict: Dict[str, Any], ttl_seconds: int = 15) -> None:
-    user_status_cache.set(f"user_status:{user_id}", status_dict, ttl_seconds=ttl_seconds)
+    user_status_cache.set(_status_key(user_id), status_dict, ttl_seconds=ttl_seconds)
 
 def invalidate_user_cache(user_id: Optional[str] = None) -> None:
     if user_id:
-        user_status_cache.invalidate(f"user_status:{user_id}")
+        user_status_cache.invalidate_suffix(f":{user_id}")
     else:
         user_status_cache.invalidate(None)

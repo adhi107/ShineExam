@@ -176,8 +176,14 @@ def list_videos():
 
 
 def get_temp_chunks_dir(session_id: str) -> str:
+    from flask import g
+    import hashlib
     safe_session = re.sub(r"[^A-Za-z0-9_-]", "", session_id)
-    temp_dir = os.path.join(get_videos_dir(), "temp", safe_session)
+    if not safe_session or safe_session != session_id:
+        from werkzeug.exceptions import BadRequest
+        raise BadRequest("Invalid upload session")
+    owner = hashlib.sha256(f"{g.tenant_id}:{g.current_user['userId']}".encode()).hexdigest()
+    temp_dir = os.path.join(get_videos_dir(), "temp", owner, safe_session)
     os.makedirs(temp_dir, exist_ok=True)
     return temp_dir
 
@@ -264,10 +270,8 @@ def upload_video_chunk():
             "sessionId": session_id,
             "chunkIndex": chunk_index,
         }), 200
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return jsonify({"error": "Failed to save the video upload chunk"}), 500
 
 
 @admin_videos_bp.post("/upload-complete")
@@ -316,6 +320,8 @@ def complete_chunked_upload():
         unique_filename = f"video_{uuid.uuid4().hex[:12]}.{ext}"
         videos_dir = get_videos_dir()
         final_path = os.path.join(videos_dir, unique_filename)
+        from utils.media_access import register_upload
+        register_upload(final_path)
 
         # High-throughput 4MB block assembly
         with open(final_path, "wb", buffering=4 * 1024 * 1024) as f_out:
@@ -429,6 +435,8 @@ def create_video():
 
             # Fast direct save
             file.save(file_path)
+            from utils.media_access import register_upload
+            register_upload(file_path)
             file_size_bytes = os.path.getsize(file_path)
 
             video_record["filename"] = unique_filename

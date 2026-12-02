@@ -339,9 +339,8 @@ def parse_document_route():
                 "plainMCQ": len(questions) - di_count - passage_count - graph_count,
             }
         })
-    except Exception as e:
-        import traceback
-        return jsonify({"error": f"Failed to parse document: {str(e)}", "trace": traceback.format_exc()}), 500
+    except Exception:
+        return jsonify({"error": "Failed to parse document"}), 500
 
 
 @admin_exams_bp.route("/<exam_id>", methods=["GET"])

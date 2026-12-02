@@ -11,10 +11,10 @@ Contents:
   5. add_security_headers  — adds standard HTTP security headers to a response
 
 IMPORTANT SECURITY NOTES:
-  • Passwords are stored and compared in plain text in this codebase. This is a
-    CRITICAL vulnerability. Migrate to bcrypt/argon2 before production.
-  • The auth headers (X-User-Id, X-User-Role) are not cryptographically signed.
-    For production, replace with signed JWTs.
+  • Signed sessions establish g.current_user before route execution. Identity
+    headers are consistency assertions, never authentication credentials.
+  • New passwords are hashed; existing plaintext records upgrade after a
+    successful password verification. Test the coordinated rollout in staging.
   • The in-memory rate limiter is per-process. In multi-worker deployments,
     use Redis-backed rate limiting (e.g., flask-limiter + Redis).
 """
@@ -24,11 +24,13 @@ import threading
 import time
 import uuid
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 
-from flask import request, jsonify, g
-from config.db import get_db
+from flask import request, jsonify, g, has_request_context
+from config.db import get_raw_db
+from utils.audit import audit_scope
+from utils.error_diagnostics import record_exception
 
 
 # ─────────────────────────────────────────────────────────────
@@ -49,18 +51,7 @@ def require_auth(f):
     """
     @wraps(f)
     def decorated(*args, **kwargs):
-        user_id = request.headers.get("X-User-Id", "").strip()
-        user_role = request.headers.get("X-User-Role", "").strip()
-
-        if not user_id or not user_role:
-            return jsonify({"error": "Authentication required"}), 401
-
-        try:
-            db = get_db()
-            user = db.users.find_one({"userId": user_id, "role": user_role})
-        except Exception:
-            return jsonify({"error": "Authentication service unavailable"}), 503
-
+        user = getattr(g, "current_user", None)
         if not user:
             return jsonify({"error": "Invalid credentials or insufficient permissions"}), 401
 
@@ -127,11 +118,7 @@ def rate_limit(max_calls: int = 10, period_seconds: int = 60):
     def decorator(f):
         @wraps(f)
         def decorated(*args, **kwargs):
-            client_ip = (
-                request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-                or request.remote_addr
-                or "unknown"
-            )
+            client_ip = request.remote_addr or "unknown"
             key = f"{f.__name__}:{client_ip}"
             now = time.monotonic()
 
@@ -164,6 +151,8 @@ def audit_log(
     user_id: str = "",
     details: dict | None = None,
     severity: str = "info",
+    *,
+    actor: dict | None = None,
 ) -> None:
     """
     Write an audit log entry to the MongoDB `audit_logs` collection.
@@ -179,11 +168,12 @@ def audit_log(
         audit_log("LOGIN_FAILED", user_id="john.doe", severity="warning")
     """
     try:
-        from utils.tenant import get_request_tenant_id, DEFAULT_TENANT_ID
-        tenant_id = get_request_tenant_id() if request else DEFAULT_TENANT_ID
-        db = get_db()
+        tenant_id, actor_role = audit_scope(actor)
+        db = get_raw_db()
+        in_request = has_request_context()
         log_entry = {
             "tenantId": tenant_id,
+            "actorRole": actor_role,
             "action": action,
             "userId": user_id,
             "severity": severity,
@@ -192,14 +182,14 @@ def audit_log(
                 request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
                 or request.remote_addr
                 or "unknown"
-            ) if request else "system",
-            "userAgent": request.headers.get("User-Agent", "") if request else "",
-            "timestamp": datetime.utcnow(),
+            ) if in_request else "system",
+            "userAgent": request.headers.get("User-Agent", "") if in_request else "",
+            "timestamp": datetime.now(timezone.utc),
         }
         db.audit_logs.insert_one(log_entry)
-    except Exception:
+    except Exception as error:
         # Never let audit logging break the main request
-        pass
+        record_exception(error, "Could not write security audit event", kind="database")
 
 
 # ─────────────────────────────────────────────────────────────

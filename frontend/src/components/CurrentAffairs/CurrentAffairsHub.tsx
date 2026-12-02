@@ -1,4 +1,5 @@
 import { PdfObject } from '../PdfPreview';
+import DynamicWatermark from '../../security/DynamicWatermark';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiGet, apiPost, apiPostForm, apiPut, apiDelete, getMediaUrl } from "../../services/api";
 import AlertDialog, { AlertVariant } from "../AlertDialog";
@@ -1720,7 +1721,8 @@ export const CurrentAffairsHub: React.FC<Props> = ({ isAdmin = false, userName =
                   <span style={{ fontSize: "0.95rem", fontWeight: 600 }}>Opening Study Document...</span>
                 </div>
               ) : previewDoc.url.toLowerCase().endsWith(".pdf") || previewDoc.url.includes("pdf") ? (
-                <div className="ca-pdf-embed-wrapper">
+                <div className="ca-pdf-embed-wrapper" style={{ position: "relative" }}>
+                  <DynamicWatermark module="documents" contained />
                   <div className="ca-mobile-doc-banner">
                     <div className="ca-mobile-doc-info">
                       <span className="ca-mobile-doc-icon">📑</span>

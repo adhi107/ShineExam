@@ -19,7 +19,7 @@ import StudentEnrollmentManager from "./Enrollment/StudentEnrollmentManager";
 import QuestionBankDashboard from "./QuestionBank/QuestionBankDashboard";
 import CurrentAffairsHub from "./CurrentAffairs/CurrentAffairsHub";
 import { apiGet, apiPost } from "../services/api";
-import { useTenant } from "../context/TenantContext";
+import { tenantModuleEnabled, useTenant } from "../context/TenantContext";
 import "./AdminDashboard.css";
 import "./AdminPolish.css";
 
@@ -82,6 +82,21 @@ const views: Record<string, AdminView> = {
   "/admin/test-series": "test-series",
 };
 
+const adminViewModules: Partial<Record<AdminView, string>> = {
+  enrollment: "enrollment",
+  "question-bank": "pyqBank",
+  "current-affairs": "currentAffairs",
+  "test-series": "testSeries",
+  categories: "onlineExams",
+  tests: "onlineExams",
+  "create-test": "onlineExams",
+  "edit-test": "onlineExams",
+  videos: "videoClasses",
+  documents: "learningDocuments",
+  announcements: "announcements",
+  results: "performanceAnalytics",
+};
+
 interface RecentAttempt {
   id: string;
   userId: string;
@@ -126,7 +141,6 @@ const AdminDashboard: React.FC<Props> = ({ adminName, onLogout }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const currentView = views[location.pathname] || "dashboard";
-  const go = (view: AdminView) => navigate(paths[view]);
   const [editingTestId, setEditingTestId] = useState<string | null>(null);
   const [stats, setStats] = useState(initialStats);
   const [showPassword, setShowPassword] = useState(false);
@@ -135,13 +149,18 @@ const AdminDashboard: React.FC<Props> = ({ adminName, onLogout }) => {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [savingPassword, setSavingPassword] = useState(false);
   const { tenant, loadTenantBranding } = useTenant();
+  const canOpen = (view: AdminView) => {
+    const module = adminViewModules[view];
+    return !module || tenantModuleEnabled(tenant, module);
+  };
+  const go = (view: AdminView) => { if (canOpen(view)) navigate(paths[view]); };
 
   useEffect(() => {
     const tid = sessionStorage.getItem("activeTenantId") || sessionStorage.getItem("tenantId");
     if (tid) {
       loadTenantBranding(tid);
     }
-  }, []);
+  }, [loadTenantBranding]);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem("shine_admin_sidebar_collapsed") === "true"
@@ -196,6 +215,9 @@ const AdminDashboard: React.FC<Props> = ({ adminName, onLogout }) => {
   };
 
   const render = () => {
+    if (!canOpen(currentView)) {
+      return <p role="status">This module is disabled for your organization.</p>;
+    }
     if (currentView === "users") return <UserManagement />;
     if (currentView === "enrollment") return <StudentEnrollmentManager />;
     if (currentView === "question-bank") return <QuestionBankDashboard />;
@@ -354,32 +376,36 @@ const AdminDashboard: React.FC<Props> = ({ adminName, onLogout }) => {
         <nav>
           <Nav active={currentView === "dashboard"} icon="dashboard" label="Dashboard" collapsed={isDesktopCollapsed} onClick={() => goMobile("dashboard")} />
           <Nav active={currentView === "users"} icon="users" label="Students" collapsed={isDesktopCollapsed} onClick={() => goMobile("users")} />
-          {(!tenant?.enabledModules || tenant?.enabledModules?.onlineExams !== false) && (
+          {canOpen("categories") && (
             <Nav active={currentView === "categories"} icon="categories" label="Exam Categories" collapsed={isDesktopCollapsed} onClick={() => goMobile("categories")} />
           )}
-          {(!tenant?.enabledModules || tenant?.enabledModules?.onlineExams !== false) && (
+          {canOpen("tests") && (
             <Nav active={["tests", "create-test", "edit-test"].includes(currentView)} icon="tests" label="Tests" collapsed={isDesktopCollapsed} onClick={() => goMobile("tests")} />
           )}
-          {(!tenant?.enabledModules || tenant?.enabledModules?.videoClasses !== false) && (
+          {canOpen("videos") && (
             <Nav active={currentView === "videos"} icon="videos" label="Videos" collapsed={isDesktopCollapsed} onClick={() => goMobile("videos")} />
           )}
-          {(!tenant?.enabledModules || tenant?.enabledModules?.learningDocuments !== false) && (
+          {canOpen("documents") && (
             <Nav active={currentView === "documents"} icon="documents" label="Documents" collapsed={isDesktopCollapsed} onClick={() => goMobile("documents")} />
           )}
-          <Nav active={currentView === "enrollment"} icon="users" label="Enrollment & Optional" collapsed={isDesktopCollapsed} onClick={() => goMobile("enrollment")} />
-          {(!tenant?.enabledModules || tenant?.enabledModules?.pyqBank !== false) && (
+          {canOpen("enrollment") && (
+            <Nav active={currentView === "enrollment"} icon="users" label="Enrollment & Optional" collapsed={isDesktopCollapsed} onClick={() => goMobile("enrollment")} />
+          )}
+          {canOpen("question-bank") && (
             <Nav active={currentView === "question-bank"} icon="documents" label="Question Bank" collapsed={isDesktopCollapsed} onClick={() => goMobile("question-bank")} />
           )}
-          {(!tenant?.enabledModules || tenant?.enabledModules?.currentAffairs !== false) && (
+          {canOpen("current-affairs") && (
             <Nav active={currentView === "current-affairs"} icon="documents" label="Current Affairs" collapsed={isDesktopCollapsed} onClick={() => goMobile("current-affairs")} />
           )}
-          {(!tenant?.enabledModules || tenant?.enabledModules?.testSeries !== false) && (
+          {canOpen("test-series") && (
             <Nav active={currentView === "test-series"} icon="results" label="Test Series" collapsed={isDesktopCollapsed} onClick={() => goMobile("test-series")} />
           )}
-          {(!tenant?.enabledModules || tenant?.enabledModules?.announcements !== false) && (
+          {canOpen("announcements") && (
             <Nav active={currentView === "announcements"} icon="documents" label="Announcements" collapsed={isDesktopCollapsed} onClick={() => goMobile("announcements")} />
           )}
-          <Nav active={currentView === "results"} icon="results" label="Analytics" collapsed={isDesktopCollapsed} onClick={() => goMobile("results")} />
+          {canOpen("results") && (
+            <Nav active={currentView === "results"} icon="results" label="Analytics" collapsed={isDesktopCollapsed} onClick={() => goMobile("results")} />
+          )}
           <Nav active={currentView === "violations"} icon="violations" label="Violations" collapsed={isDesktopCollapsed} onClick={() => goMobile("violations")} />
           <Nav active={currentView === "audit-logs"} icon="audit" label="Audit Logs" collapsed={isDesktopCollapsed} onClick={() => goMobile("audit-logs")} />
           <Nav active={currentView === "security-controls"} icon="controls" label="Access Controls" collapsed={isDesktopCollapsed} onClick={() => goMobile("security-controls")} />
@@ -445,36 +471,40 @@ const AdminDashboard: React.FC<Props> = ({ adminName, onLogout }) => {
           <span className="admin-mobile-bottom-nav-label">Students</span>
         </button>
 
-        <button
-          type="button"
-          className={`admin-mobile-bottom-nav-item ${["tests", "create-test", "edit-test", "test-series"].includes(currentView) ? "active" : ""}`}
-          onClick={() => goMobile("tests")}
-        >
-          <div className="admin-mobile-bottom-nav-icon-wrap">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-              <polyline points="14 2 14 8 20 8" />
-              <line x1="16" y1="13" x2="8" y2="13" />
-              <line x1="16" y1="17" x2="8" y2="17" />
-              <polyline points="10 9 9 9 8 9" />
-            </svg>
-          </div>
-          <span className="admin-mobile-bottom-nav-label">Tests</span>
-        </button>
+        {canOpen("tests") && (
+          <button
+            type="button"
+            className={`admin-mobile-bottom-nav-item ${["tests", "create-test", "edit-test", "test-series"].includes(currentView) ? "active" : ""}`}
+            onClick={() => goMobile("tests")}
+          >
+            <div className="admin-mobile-bottom-nav-icon-wrap">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="16" y1="13" x2="8" y2="13" />
+                <line x1="16" y1="17" x2="8" y2="17" />
+                <polyline points="10 9 9 9 8 9" />
+              </svg>
+            </div>
+            <span className="admin-mobile-bottom-nav-label">Tests</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          className={`admin-mobile-bottom-nav-item ${currentView === "videos" ? "active" : ""}`}
-          onClick={() => goMobile("videos")}
-        >
-          <div className="admin-mobile-bottom-nav-icon-wrap">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <polygon points="23 7 16 12 23 17 23 7" />
-              <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-            </svg>
-          </div>
-          <span className="admin-mobile-bottom-nav-label">Videos</span>
-        </button>
+        {canOpen("videos") && (
+          <button
+            type="button"
+            className={`admin-mobile-bottom-nav-item ${currentView === "videos" ? "active" : ""}`}
+            onClick={() => goMobile("videos")}
+          >
+            <div className="admin-mobile-bottom-nav-icon-wrap">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <polygon points="23 7 16 12 23 17 23 7" />
+                <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+              </svg>
+            </div>
+            <span className="admin-mobile-bottom-nav-label">Videos</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -506,61 +536,77 @@ const AdminDashboard: React.FC<Props> = ({ adminName, onLogout }) => {
             </header>
 
             <div className="admin-more-sheet-grid">
-              <button className={`admin-more-card ${currentView === "results" ? "active" : ""}`} onClick={() => goMobile("results")}>
-                <div className="admin-more-icon-badge" style={{ background: "rgba(37, 99, 235, 0.12)", color: "#2563eb" }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></svg>
-                </div>
-                <span>Analytics</span>
-              </button>
+              {canOpen("results") && (
+                <button className={`admin-more-card ${currentView === "results" ? "active" : ""}`} onClick={() => goMobile("results")}>
+                  <div className="admin-more-icon-badge" style={{ background: "rgba(37, 99, 235, 0.12)", color: "#2563eb" }}>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></svg>
+                  </div>
+                  <span>Analytics</span>
+                </button>
+              )}
 
-              <button className={`admin-more-card ${currentView === "current-affairs" ? "active" : ""}`} onClick={() => goMobile("current-affairs")}>
-                <div className="admin-more-icon-badge" style={{ background: "rgba(59, 130, 246, 0.12)", color: "#2563eb" }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></svg>
-                </div>
-                <span>Current Affairs</span>
-              </button>
+              {canOpen("current-affairs") && (
+                <button className={`admin-more-card ${currentView === "current-affairs" ? "active" : ""}`} onClick={() => goMobile("current-affairs")}>
+                  <div className="admin-more-icon-badge" style={{ background: "rgba(59, 130, 246, 0.12)", color: "#2563eb" }}>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></svg>
+                  </div>
+                  <span>Current Affairs</span>
+                </button>
+              )}
 
-              <button className={`admin-more-card ${currentView === "test-series" ? "active" : ""}`} onClick={() => goMobile("test-series")}>
-                <div className="admin-more-icon-badge" style={{ background: "rgba(147, 51, 234, 0.12)", color: "#9333ea" }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></svg>
-                </div>
-                <span>Test Series</span>
-              </button>
+              {canOpen("test-series") && (
+                <button className={`admin-more-card ${currentView === "test-series" ? "active" : ""}`} onClick={() => goMobile("test-series")}>
+                  <div className="admin-more-icon-badge" style={{ background: "rgba(147, 51, 234, 0.12)", color: "#9333ea" }}>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></svg>
+                  </div>
+                  <span>Test Series</span>
+                </button>
+              )}
 
-              <button className={`admin-more-card ${currentView === "question-bank" ? "active" : ""}`} onClick={() => goMobile("question-bank")}>
-                <div className="admin-more-icon-badge" style={{ background: "rgba(245, 158, 11, 0.12)", color: "#d97706" }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
-                </div>
-                <span>Question Bank</span>
-              </button>
+              {canOpen("question-bank") && (
+                <button className={`admin-more-card ${currentView === "question-bank" ? "active" : ""}`} onClick={() => goMobile("question-bank")}>
+                  <div className="admin-more-icon-badge" style={{ background: "rgba(245, 158, 11, 0.12)", color: "#d97706" }}>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
+                  </div>
+                  <span>Question Bank</span>
+                </button>
+              )}
 
-              <button className={`admin-more-card ${currentView === "categories" ? "active" : ""}`} onClick={() => goMobile("categories")}>
-                <div className="admin-more-icon-badge" style={{ background: "rgba(16, 185, 129, 0.12)", color: "#059669" }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-                </div>
-                <span>Exam Categories</span>
-              </button>
+              {canOpen("categories") && (
+                <button className={`admin-more-card ${currentView === "categories" ? "active" : ""}`} onClick={() => goMobile("categories")}>
+                  <div className="admin-more-icon-badge" style={{ background: "rgba(16, 185, 129, 0.12)", color: "#059669" }}>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+                  </div>
+                  <span>Exam Categories</span>
+                </button>
+              )}
 
-              <button className={`admin-more-card ${currentView === "documents" ? "active" : ""}`} onClick={() => goMobile("documents")}>
-                <div className="admin-more-icon-badge" style={{ background: "rgba(6, 182, 212, 0.12)", color: "#0891b2" }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                </div>
-                <span>Documents</span>
-              </button>
+              {canOpen("documents") && (
+                <button className={`admin-more-card ${currentView === "documents" ? "active" : ""}`} onClick={() => goMobile("documents")}>
+                  <div className="admin-more-icon-badge" style={{ background: "rgba(6, 182, 212, 0.12)", color: "#0891b2" }}>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                  </div>
+                  <span>Documents</span>
+                </button>
+              )}
 
-              <button className={`admin-more-card ${currentView === "enrollment" ? "active" : ""}`} onClick={() => goMobile("enrollment")}>
-                <div className="admin-more-icon-badge" style={{ background: "rgba(99, 102, 241, 0.12)", color: "#4f46e5" }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                </div>
-                <span>Enrollment</span>
-              </button>
+              {canOpen("enrollment") && (
+                <button className={`admin-more-card ${currentView === "enrollment" ? "active" : ""}`} onClick={() => goMobile("enrollment")}>
+                  <div className="admin-more-icon-badge" style={{ background: "rgba(99, 102, 241, 0.12)", color: "#4f46e5" }}>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                  </div>
+                  <span>Enrollment</span>
+                </button>
+              )}
 
-              <button className={`admin-more-card ${currentView === "announcements" ? "active" : ""}`} onClick={() => goMobile("announcements")}>
-                <div className="admin-more-icon-badge" style={{ background: "rgba(249, 115, 22, 0.12)", color: "#ea580c" }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-                </div>
-                <span>Announcements</span>
-              </button>
+              {canOpen("announcements") && (
+                <button className={`admin-more-card ${currentView === "announcements" ? "active" : ""}`} onClick={() => goMobile("announcements")}>
+                  <div className="admin-more-icon-badge" style={{ background: "rgba(249, 115, 22, 0.12)", color: "#ea580c" }}>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                  </div>
+                  <span>Announcements</span>
+                </button>
+              )}
 
               <button className={`admin-more-card ${currentView === "violations" ? "active" : ""}`} onClick={() => goMobile("violations")}>
                 <div className="admin-more-icon-badge" style={{ background: "rgba(225, 29, 72, 0.12)", color: "#e11d48" }}>

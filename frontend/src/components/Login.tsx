@@ -6,11 +6,12 @@ import AppIcon from './AppIcons';
 import ShineLogo from './ShineLogo';
 import AlertDialog, { AlertVariant } from './AlertDialog';
 import { useTenant } from '../context/TenantContext';
+import type { AuthenticatedProfile } from '../security/SecurityContext';
 
 export type UserRole = 'admin' | 'answerer' | 'super_admin';
 
 interface LoginProps {
-  onLogin: (role: UserRole, userId: string, sessionId?: string, tenant?: any) => void;
+  onLogin: (profile: AuthenticatedProfile) => void;
   defaultRole?: UserRole;
 }
 
@@ -34,6 +35,12 @@ const Login: React.FC<LoginProps> = ({ onLogin, defaultRole = 'answerer' }) => {
   const [alertState, setAlertState] = useState<AlertState | null>(null);
 
   React.useEffect(() => {
+    if (sessionStorage.getItem('shine_session_expired') === 'true') {
+      sessionStorage.removeItem('shine_session_expired');
+      setAlertState({ isOpen: true, title: 'Session expired', message: 'Please sign in again to continue.',
+        variant: 'warning', buttonText: 'Sign in' });
+      return;
+    }
     const isSuspended = sessionStorage.getItem("account_permanently_blocked") === "true";
     if (isSuspended) {
       sessionStorage.removeItem("account_permanently_blocked");
@@ -87,7 +94,7 @@ const Login: React.FC<LoginProps> = ({ onLogin, defaultRole = 'answerer' }) => {
         sessionStorage.setItem("activeTenantId", res.user.tenantId);
       }
 
-      onLogin(res.user.role, res.user.userId, res.user.sessionId, res.user.tenant);
+      onLogin(res.user);
     } catch (err: any) {
       const msg: string = err?.message || err?.error || "";
       if (msg.toLowerCase().includes("mismatch") || msg.toLowerCase().includes("registered as") || msg.toLowerCase().includes("access denied")) {

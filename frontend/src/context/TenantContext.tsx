@@ -15,6 +15,10 @@ export interface TenantInfo {
   securityPolicy?: Record<string, any>;
 }
 
+export function tenantModuleEnabled(tenant: TenantInfo, module: string): boolean {
+  return (tenant.enabledModules?.[module] ?? tenant.features?.[module]) !== false;
+}
+
 interface TenantContextValue {
   tenant: TenantInfo;
   setTenant: (info: Partial<TenantInfo>) => void;
@@ -157,7 +161,8 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const setTenant = useCallback((info: Partial<TenantInfo>) => {
     brandingGeneration.current++;
     setTenantState((prev) => {
-      const updated = { ...prev, ...info };
+      const base = info.tenantId && info.tenantId !== prev.tenantId ? DEFAULT_TENANT : prev;
+      const updated = { ...base, ...info };
       try {
         sessionStorage.setItem("tenant_info", JSON.stringify(updated));
         if (updated.tenantId) {
@@ -165,7 +170,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           sessionStorage.setItem("activeTenantId", updated.tenantId);
         }
       } catch {}
-      return updated;
+      return JSON.stringify(updated) === JSON.stringify(prev) ? prev : updated;
     });
   }, []);
 

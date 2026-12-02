@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
-import { API_BASE, apiGet } from "../services/api";
+import React, { useEffect, useMemo, useState } from "react";
+import { apiGet, buildUrl, getAuthHeaders } from "../services/api";
+import { formatIndiaTimestamp } from "../utils/indiaTime";
 import "./AuditLogs.css";
 
 
@@ -43,9 +44,16 @@ const AuditLogs: React.FC = () => {
     totalPages: 1,
   });
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [refresh, setRefresh] = useState(0);
 
   // Filters
   const [search, setSearch] = useState<string>("");
+  const [appliedSearch, setAppliedSearch] = useState("");
   const [severityFilter, setSeverityFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [startDate, setStartDate] = useState<string>("");
@@ -54,66 +62,81 @@ const AuditLogs: React.FC = () => {
   // Details Modal
   const [selectedLog, setSelectedLog] = useState<AuditLogItem | null>(null);
 
-  const loadLogs = async (page = 1, limit = pagination.limit) => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      params.set("page", String(page));
-      params.set("limit", String(limit));
-      if (search) params.set("search", search);
-      if (severityFilter !== "all") params.set("severity", severityFilter);
-      if (categoryFilter !== "all") params.set("category", categoryFilter);
-      if (startDate) params.set("startDate", startDate);
-      if (endDate) params.set("endDate", endDate);
-
-      const res = await apiGet<{
-        logs: AuditLogItem[];
-        pagination: PaginationMeta;
-        stats: AuditStats;
-      }>(`/admin/audit-logs?${params.toString()}`);
-
-      setLogs(res.logs || []);
-      if (res.pagination) setPagination(res.pagination);
-      if (res.stats) setStats(res.stats);
-    } catch (err) {
-      console.error("Failed to load audit logs:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const filters = useMemo(() => {
+    const params = new URLSearchParams();
+    if (appliedSearch) params.set("search", appliedSearch);
+    if (severityFilter !== "all") params.set("severity", severityFilter);
+    if (categoryFilter !== "all") params.set("category", categoryFilter);
+    if (startDate) params.set("startDate", startDate);
+    if (endDate) params.set("endDate", endDate);
+    return params;
+  }, [appliedSearch, severityFilter, categoryFilter, startDate, endDate]);
 
   useEffect(() => {
-    loadLogs(1, pagination.limit);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [severityFilter, categoryFilter, startDate, endDate]);
+    let active = true;
+    setLoading(true);
+    setLoadError("");
+    const params = new URLSearchParams(filters);
+    params.set("page", String(page));
+    params.set("limit", String(pageSize));
+    apiGet<{ logs: AuditLogItem[]; pagination: PaginationMeta; stats: AuditStats }>(
+      `/admin/audit-logs?${params.toString()}`, { bypassCache: true }
+    ).then((res) => {
+      if (!active) return;
+      setLogs(res.logs || []);
+      setPagination(res.pagination);
+      setStats(res.stats);
+    }).catch((err) => {
+      if (!active) return;
+      setLogs([]);
+      setSelectedLog(null);
+      setStats({ totalLogs: 0, loginsToday: 0, securityAlerts: 0, criticalEvents: 0 });
+      setPagination({ page: 1, limit: pageSize, total: 0, totalPages: 1 });
+      setLoadError(err instanceof Error ? err.message : "Could not load audit logs.");
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [filters, page, pageSize, refresh]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    loadLogs(1, pagination.limit);
+    setAppliedSearch(search.trim());
+    setPage(1);
+    setRefresh((value) => value + 1);
   };
 
-  const handleExportCSV = () => {
-    window.open(`${API_BASE}/admin/audit-logs/export`, "_blank");
+  const handleExportCSV = async () => {
+    setExporting(true);
+    setExportError(false);
+    try {
+      const response = await fetch(buildUrl(`/admin/audit-logs/export?${filters.toString()}`), {
+        headers: getAuthHeaders(), credentials: "include", cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Audit export failed");
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "Shine_Exam_Audit_Logs.csv";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setExportError(true);
+    } finally {
+      setExporting(false);
+    }
   };
 
   const resetFilters = () => {
     setSearch("");
+    setAppliedSearch("");
     setSeverityFilter("all");
     setCategoryFilter("all");
     setStartDate("");
     setEndDate("");
-    loadLogs(1, pagination.limit);
-  };
-
-  const formatTimestamp = (val?: string) => {
-    if (!val) return "—";
-    let str = val.trim();
-    if (str && !str.endsWith("Z") && !/[+-]\d{2}:\d{2}$/.test(str)) {
-      str += "Z";
-    }
-    const d = new Date(str);
-    if (isNaN(d.getTime())) return "—";
-    return `${d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })} ${d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true })}`;
+    setPage(1);
   };
 
 
@@ -155,14 +178,16 @@ const AuditLogs: React.FC = () => {
           <p>Complete historical log of logins, candidate activities, test events, and security triggers.</p>
         </div>
         <div className="header-action-group">
-          <button type="button" className="csv-export-btn" onClick={handleExportCSV}>
-            Export CSV
+          <button type="button" className="csv-export-btn" disabled={exporting} onClick={handleExportCSV}>
+            {exporting ? "Exporting…" : "Export CSV"}
           </button>
-          <button type="button" className="refresh-btn" onClick={() => loadLogs(pagination.page, pagination.limit)}>
+          <button type="button" className="refresh-btn" onClick={() => setRefresh((value) => value + 1)}>
             ↻ Refresh
           </button>
         </div>
       </header>
+      {loadError && <p role="alert">{loadError}</p>}
+      {exportError && <p role="alert">Could not export audit logs. Try again.</p>}
 
       {/* Metric Cards */}
       <div className="audit-stats-grid">
@@ -222,13 +247,13 @@ const AuditLogs: React.FC = () => {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            {search && <button type="button" className="clear-search-inline" onClick={() => { setSearch(""); loadLogs(1, pagination.limit); }}>×</button>}
+            {(search || appliedSearch) && <button type="button" aria-label="Clear search" className="clear-search-inline" onClick={() => { setSearch(""); setAppliedSearch(""); setPage(1); }}>×</button>}
           </div>
         </div>
 
         <div className="filter-group">
           <label>Event Category</label>
-          <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+          <select value={categoryFilter} onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }}>
             <option value="all">All Categories</option>
             <option value="auth">Logins & Authentication</option>
             <option value="security">Security & Violation Events</option>
@@ -239,7 +264,7 @@ const AuditLogs: React.FC = () => {
 
         <div className="filter-group">
           <label>Severity</label>
-          <select value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)}>
+          <select value={severityFilter} onChange={(e) => { setSeverityFilter(e.target.value); setPage(1); }}>
             <option value="all">All Severities</option>
             <option value="info">Info</option>
             <option value="warning">Warning</option>
@@ -248,28 +273,30 @@ const AuditLogs: React.FC = () => {
         </div>
 
         <div className="filter-group date-group">
-          <label>Date From</label>
+          <label htmlFor="audit-start-date">Date From (IST)</label>
           <input
+            id="audit-start-date"
             type="date"
             value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
+            onChange={(e) => { setStartDate(e.target.value); setPage(1); }}
             className="filter-date-input"
           />
         </div>
 
         <div className="filter-group date-group">
-          <label>Date To</label>
+          <label htmlFor="audit-end-date">Date To (IST)</label>
           <input
+            id="audit-end-date"
             type="date"
             value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
+            onChange={(e) => { setEndDate(e.target.value); setPage(1); }}
             className="filter-date-input"
           />
         </div>
 
         <div className="filter-actions-group">
           <button type="submit" className="audit-search-btn">Filter</button>
-          {(search || severityFilter !== "all" || categoryFilter !== "all" || startDate || endDate) && (
+          {(search || filters.toString()) && (
             <button type="button" className="clear-filters-action-btn" onClick={resetFilters}>
               Clear ✕
             </button>
@@ -295,7 +322,7 @@ const AuditLogs: React.FC = () => {
             <table className="audit-data-table">
               <thead>
                 <tr>
-                  <th>Timestamp (UTC)</th>
+                  <th>Timestamp (IST)</th>
                   <th>Action / Event</th>
                   <th>User ID</th>
                   <th>Severity</th>
@@ -307,7 +334,7 @@ const AuditLogs: React.FC = () => {
               <tbody>
                 {logs.map((log) => (
                   <tr key={log.id} className={`severity-row-${log.severity}`}>
-                    <td className="log-time-cell">{formatTimestamp(log.timestamp)}</td>
+                    <td className="log-time-cell">{formatIndiaTimestamp(log.timestamp)}</td>
                     <td>
                       <span className={`log-action-badge ${getActionBadgeClass(log.action, log.severity)}`}>
                         {log.action}
@@ -365,7 +392,8 @@ const AuditLogs: React.FC = () => {
                   value={pagination.limit}
                   onChange={(e) => {
                     const nextLimit = Number(e.target.value);
-                    loadLogs(1, nextLimit);
+                    setPageSize(nextLimit);
+                    setPage(1);
                   }}
                 >
                   <option value={25}>25</option>
@@ -378,7 +406,7 @@ const AuditLogs: React.FC = () => {
                 type="button"
                 className="page-nav-btn"
                 disabled={pagination.page <= 1}
-                onClick={() => loadLogs(pagination.page - 1, pagination.limit)}
+                onClick={() => setPage(pagination.page - 1)}
               >
                 ‹ Previous
               </button>
@@ -391,7 +419,7 @@ const AuditLogs: React.FC = () => {
                 type="button"
                 className="page-nav-btn"
                 disabled={pagination.page >= pagination.totalPages}
-                onClick={() => loadLogs(pagination.page + 1, pagination.limit)}
+                onClick={() => setPage(pagination.page + 1)}
               >
                 Next ›
               </button>
@@ -408,7 +436,7 @@ const AuditLogs: React.FC = () => {
               <div>
                 <span className="modal-eyebrow">EVENT CONTEXT PAYLOAD</span>
                 <h2>{selectedLog.action}</h2>
-                <p>{formatTimestamp(selectedLog.timestamp)} &bull; User: <code>{selectedLog.userId}</code></p>
+                <p>{formatIndiaTimestamp(selectedLog.timestamp)} IST &bull; User: <code>{selectedLog.userId}</code></p>
               </div>
               <button className="close-btn" onClick={() => setSelectedLog(null)}>×</button>
             </header>

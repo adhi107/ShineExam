@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { API_BASE, apiGet, apiPost, getMediaUrl } from "../services/api";
+import { isAndroidPortal } from "../platform/android";
+import { SensitiveContent, useSecurityContext } from "../security";
+import DynamicWatermark from "../security/DynamicWatermark";
 import "./CandidateResources.css";
 
 export interface CandidateBookmark {
@@ -44,6 +47,8 @@ export const ResourceHero = ({ icon, title, text }: { icon: string; title: strin
 export const CandidateDocuments = ({ userId }: { userId: string }) => {
   const [documents, setDocuments] = useState<CandidateDocument[]>([]);
   const [loading, setLoading] = useState(true);
+  const [preview, setPreview] = useState<CandidateDocument | null>(null);
+  const { profile } = useSecurityContext();
 
   useEffect(() => {
     apiGet<{ documents: CandidateDocument[] }>(`/answerer/documents?userId=${encodeURIComponent(userId)}`)
@@ -103,20 +108,36 @@ export const CandidateDocuments = ({ userId }: { userId: string }) => {
                     target="_blank"
                     rel="noreferrer"
                     href={`${API_BASE}/answerer/documents/${document.id}/view?userId=${encodeURIComponent(userId)}`}
+                    onClick={(event) => {
+                      if (!isAndroidPortal() && ext === "PDF") { event.preventDefault(); setPreview(document); }
+                    }}
                   >
                     View <span>↗</span>
                   </a>
-                  <a
+                  {profile?.allowPdfDownloads !== false && <a
                     className="download-resource-btn"
                     href={`${API_BASE}/answerer/documents/${document.id}/download?userId=${encodeURIComponent(userId)}`}
                   >
                     Download <span>↓</span>
-                  </a>
+                  </a>}
                 </div>
               </article>
             );
           })}
         </div>
+      )}
+      {preview && (
+        <SensitiveContent module="documents" showWatermark={false}>
+          <div className="candidate-pdf-backdrop">
+            <section role="dialog" aria-modal="true" aria-label={preview.title} className="candidate-pdf-preview">
+              <header><strong>{preview.title}</strong><button type="button" onClick={() => setPreview(null)}>Close</button></header>
+              <div className="candidate-pdf-body">
+                <iframe title={preview.title} src={`${API_BASE}/answerer/documents/${preview.id}/view#toolbar=0&navpanes=0`} />
+                <DynamicWatermark module="documents" contained />
+              </div>
+            </section>
+          </div>
+        </SensitiveContent>
       )}
     </section>
   );

@@ -403,59 +403,11 @@ def submit_mcq_paper(series_id, paper_id):
     if not paper:
         return jsonify({"error": "Paper not found"}), 404
 
-    answers = data.get("answers", {})
-    time_spent_sec = int(data.get("timeSpentSec", 0))
-
-    # Auto-grade using existing scoring engine
-    questions = paper.get("questions", [])
-    result = compute_result(questions, answers, paper.get("totalMarks", 100))
-
-    now = datetime.utcnow()
-    series = db.test_series.find_one({"_id": series_oid})
-
-    attempt_doc = {
-        "seriesId": series_oid,
-        "paperId": paper_oid,
-        "seriesName": series.get("name", "") if series else "",
-        "paperName": paper.get("paperName", ""),
-        "paperType": "mcq",
-        "userId": user_id,
-        "answers": answers,
-        "scoredMarks": result.get("scoredMarks", 0),
-        "totalMarks": result.get("totalMarks", 0),
-        "score": result.get("scoredMarks", 0),
-        "maxMarks": paper.get("totalMarks", 100),
-        "percentage": result.get("percentage", 0),
-        "passed": result.get("passed", False),
-        "timeSpentSec": time_spent_sec,
-        "questionReview": result.get("questionReview", []),
-        "sectionWise": result.get("sectionWise", {}),
-        "status": "submitted",
-        "submittedAt": now,
-        "tenantId": (series.get("tenantId") if series else None) or paper.get("tenantId") or DEFAULT_TENANT_ID,
-    }
-
-    # Check existing attempt
-    existing = db.series_attempts.find_one(
-        {"seriesId": series_oid, "paperId": paper_oid, "userId": user_id}
-    )
-    if existing:
-        db.series_attempts.update_one({"_id": existing["_id"]}, {"$set": attempt_doc})
-        attempt_id = str(existing["_id"])
-    else:
-        inserted = db.series_attempts.insert_one(attempt_doc)
-        attempt_id = str(inserted.inserted_id)
-
-    return jsonify({
-        "attemptId": attempt_id,
-        "result": to_jsonable({
-            "scoredMarks": result.get("scoredMarks", 0),
-            "totalMarks": result.get("totalMarks", 0),
-            "percentage": result.get("percentage", 0),
-            "passed": result.get("passed", False),
-            "sectionWise": result.get("sectionWise", {}),
-        })
-    })
+    attempt = db.series_attempts.find_one({"seriesId": series_oid, "paperId": paper_oid, "userId": user_id})
+    if not attempt:
+        return jsonify({"error": "Start an authorized attempt before submitting"}), 409
+    from routes.answerer import submit_attempt
+    return submit_attempt(str(attempt["_id"]))
 
 
 # ────────────────────────────────────────────────────────────────
@@ -515,9 +467,11 @@ def upload_descriptive(series_id, paper_id):
     if ext not in allowed_formats:
         return jsonify({"error": f"This paper only accepts: {', '.join(allowed_formats)}"}), 400
 
-    stored_name = f"{uuid.uuid4().hex}_{user_id}_{paper_id}.{ext}"
+    stored_name = f"{uuid.uuid4().hex}_{secure_filename(user_id)}_{secure_filename(paper_id)}.{ext}"
     path = SUBMISSIONS_DIR / stored_name
     upload.save(str(path))
+    from utils.media_access import register_upload
+    register_upload(path)
 
     word_count = int(request.form.get("wordCount", 0)) or None
     page_count = int(request.form.get("pageCount", 0)) or None

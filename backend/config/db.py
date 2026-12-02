@@ -1,6 +1,7 @@
 from pymongo import MongoClient, ASCENDING, DESCENDING
 from .settings import settings
 import threading
+from utils.error_diagnostics import MongoErrorListener, record_exception
 
 _client = None
 _db = None
@@ -19,6 +20,7 @@ def get_client() -> MongoClient:
             socketTimeoutMS=20000,
             connect=False,
             retryWrites=True,
+            event_listeners=[MongoErrorListener()],
         )
     return _client
 
@@ -54,16 +56,28 @@ def ensure_indexes(db) -> None:
             # Security sessions
             db.security_sessions.create_index([("sessionId", ASCENDING)], background=True)
             db.security_sessions.create_index([("userId", ASCENDING)], background=True)
+            db.security_sessions.create_index([("tenantId", ASCENDING), ("userObjectId", ASCENDING), ("active", ASCENDING)], background=True)
+            db.tenant_domains.create_index([("tenantId", ASCENDING), ("status", ASCENDING)], background=True)
+            db.integrity_challenges.create_index("expiresAt", expireAfterSeconds=0)
 
             _indexes_initialized = True
-        except Exception:
+        except Exception as error:
             # Non-blocking if running offline or read-only replica
-            pass
+            record_exception(error, "Database index initialization failed", kind="database")
 
-def get_db():
+def get_raw_db():
     global _db
     if _db is None:
         _db = get_client()[settings.DB_NAME]
         ensure_indexes(_db)
     return _db
+
+
+def get_db():
+    from flask import has_request_context
+    database = get_raw_db()
+    if has_request_context():
+        from utils.tenant_database import request_database
+        return request_database(database)
+    return database
 

@@ -12,10 +12,13 @@ These endpoints complement the frontend security module: the session token is
 used as the unique watermark ID, tying screenshots back to specific sessions.
 """
 
+import hashlib
 import uuid
 from datetime import datetime, timedelta
 
-from flask import Blueprint, jsonify, request
+from bson import ObjectId
+from flask import Blueprint, g, jsonify, request
+from pymongo.errors import DuplicateKeyError
 from config.db import get_db
 from config.settings import settings
 from utils.security import rate_limit, audit_log
@@ -221,201 +224,104 @@ def invalidate_session():
 # ─────────────────────────────────────────────────────────────
 @security_bp.post("/violation/block")
 def block_user_on_violation():
-    """
-    Handle a screenshot / screen recording violation.
-    If screenshotAllowedAttempts > 1, issue a warning for the first N-1 attempts.
-    On the Nth attempt, permanently block the account.
-    """
-    import re
-    payload = request.get_json(silent=True) or {}
-    user_id = str(payload.get("userId", "")).strip()
-    reason = str(payload.get("reason", "screenshot")).strip()
-    session_id = str(payload.get("sessionId", "")).strip()
-    module_name = str(payload.get("module", "classes")).strip()
+    """Record a capture report for the currently authenticated student."""
+    from routes.admin_security_controls import tenant_screen_policy
+    from utils.cache import invalidate_user_cache
 
-    if not user_id:
-        return jsonify({"error": "userId required"}), 400
+    user = g.get("current_user")
+    if not user or user.get("role") != "answerer":
+        return jsonify({"error": "A student session is required"}), 403
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "A capture report is required"}), 400
+    reason = payload.get("reason", "screenshot")
+    module = payload.get("module")
+    session_id = g.auth_session_id
+    if reason not in ("screenshot", "recording") or not isinstance(module, str):
+        return jsonify({"error": "Invalid capture type or module"}), 400
+    if payload.get("sessionId") not in (None, "", session_id):
+        return jsonify({"error": "Capture report session mismatch"}), 403
 
     db = get_db()
+    tenant_id = g.tenant_id
+    org = db.organizations.find_one({"tenantId": tenant_id})
+    settings = db.system_settings.find_one({"type": "security_config"}) or {}
+    policy = tenant_screen_policy(org, settings)
+    if module not in policy["screenshotProtectedModules"]:
+        return jsonify({"blocked": False, "warned": False})
 
-    # Find the matching user in db.users flexibly
-    user_doc = db.users.find_one({
-        "$or": [
-            {"userId": {"$regex": f"^{re.escape(user_id)}$", "$options": "i"}},
-            {"name": {"$regex": f"^{re.escape(user_id)}$", "$options": "i"}},
-            {"email": {"$regex": f"^{re.escape(user_id)}$", "$options": "i"}},
-            {"naxUnid": user_id},
-        ]
-    })
-
-    from utils.tenant import get_request_tenant_id, build_tenant_filter, DEFAULT_TENANT_ID
-    user_tenant_id = (user_doc.get("tenantId") if user_doc else None) or get_request_tenant_id(user_doc) or DEFAULT_TENANT_ID
-    tenant_filter = build_tenant_filter(user_tenant_id)
-
-    canonical_user_id = user_doc.get("userId", user_id) if user_doc else user_id
-    user_name = user_doc.get("name", canonical_user_id) if user_doc else canonical_user_id
-    user_email = user_doc.get("email", "") if user_doc else ""
-
-    # Read configured threshold
-    settings = db.system_settings.find_one({**tenant_filter, "type": "security_config"}) or db.system_settings.find_one({"type": "security_config"}) or {}
-    allowed_attempts = max(1, int(settings.get("screenshotAllowedAttempts", 1)))
-    strict_lock = bool(settings.get("strictScreenshotLock", True))
-
+    now = datetime.utcnow()
+    user_id = user["userId"]
+    student_id = str(user["_id"])
     status_reason = "security_violation_screenshot" if reason == "screenshot" else "security_violation_recording"
+    strict = policy["blockOnScreenshot" if reason == "screenshot" else "blockOnScreenRecord"]
+    allowance = policy["screenshotAllowedAttempts"]
+    history = {"userId": user_id, "type": {"$in": ["screenshot", "recording"]}}
+    if user.get("statusReason") == "unblocked_by_admin" and isinstance(user.get("statusUpdatedAt"), datetime):
+        history["recordedAt"] = {"$gte": user["statusUpdatedAt"]}
 
-    # ── Deduplication guard: ignore identical rapid duplicate calls within 3 seconds ──
-    # This protects against double-counting from keydown+keyup triggers, race conditions,
-    # or any retry from the frontend within a short window.
-    from datetime import timedelta
-    dedup_window = datetime.utcnow() - timedelta(seconds=3)
-    recent_dupe = db.security_violations.find_one({
-        **tenant_filter,
-        "userId": {"$regex": f"^{re.escape(canonical_user_id)}$", "$options": "i"},
-        "type": reason,
-        "sessionId": session_id,
-        "recordedAt": {"$gte": dedup_window},
-    }) if session_id else None
-
-    if recent_dupe:
-        # Return the same result as the recorded attempt — don't count twice
-        prior_attempt = int(recent_dupe.get("attemptNumber", 1))
-        prior_status = recent_dupe.get("status", "warned")
-        if prior_status == "blocked":
-            return jsonify({
-                "blocked": True,
-                "userId": canonical_user_id,
-                "reason": status_reason,
-                "attempt": prior_attempt,
-                "message": "Account has been permanently blocked due to repeated security violations. Please contact your administrator to unblock."
-            })
-        remaining = max(0, allowed_attempts - prior_attempt)
-        return jsonify({
-            "blocked": False,
-            "warned": True,
-            "attempt": prior_attempt,
-            "allowedAttempts": allowed_attempts,
-            "remainingAttempts": remaining,
-            "message": f"Warning {prior_attempt} of {allowed_attempts - 1}. Account will be blocked on attempt {allowed_attempts}."
-        })
-
-    # Count previous violations of this type for this user within tenant
-    previous_violations = db.security_violations.count_documents({
-        **tenant_filter,
-        "userId": {"$regex": f"^{re.escape(canonical_user_id)}$", "$options": "i"},
-        "type": {"$in": ["screenshot", "recording"]},
-    })
-
-    current_attempt = previous_violations + 1
-
-    # Record this violation event with detailed metadata and tenantId
-    db.security_violations.insert_one({
-        "tenantId": user_tenant_id,
-        "userId": canonical_user_id,
-        "userName": user_name,
-        "userEmail": user_email,
-        "type": reason,
-        "module": module_name,
-        "sessionId": session_id,
-        "attemptNumber": current_attempt,
-        "status": "blocked" if (strict_lock and current_attempt >= allowed_attempts) else "warned",
-        "recordedAt": datetime.utcnow(),
-    })
-
-    # If strict lock is disabled, just warn — never block the account
-    if not strict_lock:
-        audit_log(
-            action=f"VIOLATION_WARNED_{reason.upper()}",
-            user_id=canonical_user_id,
-            details={"sessionId": session_id, "module": module_name, "attempt": current_attempt, "mode": "warning_only"},
-            severity="warning"
-        )
-        return jsonify({
-            "blocked": False,
-            "warned": True,
-            "attempt": current_attempt,
-            "allowedAttempts": allowed_attempts,
-            "remainingAttempts": max(0, allowed_attempts - current_attempt),
-            "message": f"Violation attempt {current_attempt} recorded in {module_name}."
-        })
-
-    # Check if threshold is exceeded
-    if current_attempt < allowed_attempts:
-        remaining = allowed_attempts - current_attempt
-        audit_log(
-            action=f"VIOLATION_WARNING_{reason.upper()}",
-            user_id=canonical_user_id,
-            details={"sessionId": session_id, "module": module_name, "attempt": current_attempt, "remaining": remaining},
-            severity="warning"
-        )
-        return jsonify({
-            "blocked": False,
-            "warned": True,
-            "attempt": current_attempt,
-            "allowedAttempts": allowed_attempts,
-            "remainingAttempts": remaining,
-            "message": f"Warning {current_attempt} of {allowed_attempts - 1}. Account will be blocked on attempt {allowed_attempts}."
-        })
-
-    # Threshold reached — permanently block the candidate account in db.users
-    block_description = f"Permanent security suspension: unauthorized {reason} attempt in {module_name} module (Attempt {current_attempt})."
-    
-    if user_doc:
-        db.users.update_one(
-            {"_id": user_doc["_id"]},
-            {"$set": {
-                "isActive": False,
-                "statusReason": status_reason,
-                "statusUpdatedAt": datetime.utcnow(),
-                "blockedDueTo": block_description,
-            }}
-        )
+    event_id = payload.get("eventId")
+    if event_id is not None:
+        try:
+            event_id = str(uuid.UUID(event_id))
+        except (AttributeError, TypeError, ValueError):
+            return jsonify({"error": "Invalid capture event ID"}), 400
+        unique = ObjectId(hashlib.sha256(f"{student_id}:{session_id}:{event_id}".encode()).digest()[:12])
+        prior = db.security_violations.find_one({"_id": unique})
     else:
-        db.users.update_many(
-            {"$or": [
-                {"userId": {"$regex": f"^{re.escape(canonical_user_id)}$", "$options": "i"}},
-                {"name": {"$regex": f"^{re.escape(canonical_user_id)}$", "$options": "i"}},
-            ]},
-            {"$set": {
-                "isActive": False,
-                "statusReason": status_reason,
-                "statusUpdatedAt": datetime.utcnow(),
-                "blockedDueTo": block_description,
-            }}
+        unique = ObjectId()
+        prior = db.security_violations.find_one({
+            **history, "type": reason, "sessionId": session_id,
+            "recordedAt": {"$gte": now - timedelta(seconds=3)},
+        })
+
+    if not prior:
+        try:
+            db.security_violations.insert_one({
+                "_id": unique, "tenantId": tenant_id, "userId": user_id, "userObjectId": student_id,
+                "userName": user.get("name", user_id), "userEmail": user.get("email", ""),
+                "type": reason, "module": module, "sessionId": session_id,
+                "status": "reported", "recordedAt": now,
+            })
+        except DuplicateKeyError:
+            prior = db.security_violations.find_one({"_id": unique})
+    if prior:
+        unique = prior["_id"]
+
+    pending = not prior or prior.get("status") == "reported"
+    attempt = db.security_violations.count_documents(history) if pending else int(prior.get("attemptNumber", 1))
+    blocked = strict and attempt >= allowance if pending else prior.get("status") == "blocked"
+    if blocked and pending:
+        db.users.update_one({"_id": user["_id"]}, {"$set": {
+            "isActive": False, "statusReason": status_reason, "statusUpdatedAt": now,
+            "blockedDueTo": f"Capture policy threshold reached in {module}",
+        }})
+        db.security_sessions.update_many({"userId": user_id, "$or": [
+            {"userObjectId": student_id}, {"userObjectId": {"$exists": False}},
+        ]}, {"$set": {"active": False, "invalidatedAt": now}})
+        for collection in (db.attempts, db.series_attempts):
+            collection.update_many({"userId": user_id, "status": {"$in": ["in_progress", "paused"]}}, {"$set": {
+                "status": "terminated_security_violation", "terminatedAt": now,
+                "terminationReason": f"Capture policy threshold reached in {module}",
+            }})
+        invalidate_user_cache(user_id)
+        if user.get("naxUnid"):
+            invalidate_user_cache(user["naxUnid"])
+
+    if pending:
+        db.security_violations.update_one({"_id": unique}, {"$set": {
+            "attemptNumber": attempt, "status": "blocked" if blocked else "warned",
+        }})
+        audit_log(
+            f"ACCOUNT_PERMANENTLY_BLOCKED_{reason.upper()}" if blocked else f"VIOLATION_WARNED_{reason.upper()}",
+            user_id=user_id, severity="critical" if blocked else "warning",
+            details={"sessionId": session_id, "module": module, "attempt": attempt},
         )
 
-    # Invalidate active security sessions
-    db.security_sessions.update_many(
-        {"userId": {"$regex": f"^{re.escape(canonical_user_id)}$", "$options": "i"}},
-        {"$set": {"active": False, "invalidatedAt": datetime.utcnow()}}
-    )
-
-    from utils.cache import invalidate_user_cache
-    invalidate_user_cache(canonical_user_id)
-    if user_doc and user_doc.get("naxUnid"):
-        invalidate_user_cache(user_doc.get("naxUnid"))
-
-    # Immediately terminate any in-progress exam attempts
-    db.attempts.update_many(
-        {"userId": {"$regex": f"^{re.escape(canonical_user_id)}$", "$options": "i"}, "status": {"$ne": "submitted"}},
-        {"$set": {
-            "status": "terminated_security_violation",
-            "terminatedAt": datetime.utcnow(),
-            "terminationReason": f"Attempt {current_attempt}: Screenshot / screen capture violation detected in {module_name}"
-        }}
-    )
-
-    audit_log(
-        action=f"ACCOUNT_PERMANENTLY_BLOCKED_{reason.upper()}",
-        user_id=canonical_user_id,
-        details={"sessionId": session_id, "module": module_name, "reason": reason, "statusReason": status_reason, "attempt": current_attempt},
-        severity="critical"
-    )
-
+    message = "Account blocked after reaching the capture policy threshold. Contact your administrator." if blocked else "A capture attempt was recorded."
     return jsonify({
-        "blocked": True,
-        "userId": canonical_user_id,
-        "reason": status_reason,
-        "attempt": current_attempt,
-        "message": "Account has been permanently blocked due to repeated security violations. Please contact your administrator to unblock."
+        "blocked": blocked, "warned": not blocked, "warningOnly": not strict,
+        "userId": user_id, "reason": status_reason, "attempt": attempt,
+        "allowedAttempts": allowance, "remainingAttempts": max(0, allowance - attempt),
+        "message": message,
     })
-

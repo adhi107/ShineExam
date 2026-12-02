@@ -8,6 +8,7 @@ Flask==3.0.3
 flask-cors==4.0.1
 Werkzeug==3.0.3
 requests>=2.31.0
+google-auth>=2.38,<3
 gunicorn>=21.2.0
 eventlet>=0.35.0
 gevent>=24.2.1

@@ -5,11 +5,12 @@ import { normalizeSearchText } from "../utils/filterUtils";
 import TestInterface from "./TestInterface";
 import ShineLogo from "./ShineLogo";
 import StudentClasses from "./StudentClasses";
+import DeviceSessions from "./DeviceSessions";
 import { CandidateAnnouncements, CandidateBookmarks, CandidateDocuments, CandidateBookmark } from "./CandidateResources";
 import ValueHelpField from "./ValueHelpField";
 import { ParsedQuestionPreview } from "./ParsedQuestionPreview";
 import DynamicWatermark from "../security/DynamicWatermark";
-import { useTenant } from "../context/TenantContext";
+import { tenantModuleEnabled, useTenant } from "../context/TenantContext";
 import StudentTestSeriesView from "./TestSeries/StudentTestSeriesView";
 import CurrentAffairsHub from "./CurrentAffairs/CurrentAffairsHub";
 import PerformanceHeatmap from "./Analytics/PerformanceHeatmap";
@@ -17,6 +18,16 @@ import "./AnswererDashboard.css";
 import "./CandidateValidity.css";
 
 type PortalView = "tests" | "test-series" | "current-affairs" | "performance" | "report" | "classes" | "bookmarks" | "documents" | "announcements";
+
+const candidateViewModules: Partial<Record<PortalView, string>> = {
+  tests: "onlineExams",
+  "test-series": "testSeries",
+  "current-affairs": "currentAffairs",
+  classes: "videoClasses",
+  documents: "learningDocuments",
+  performance: "performanceAnalytics",
+  announcements: "announcements",
+};
 type TestTab = "active" | "upcoming" | "missed" | "completed";
 type ReportTab = "score" | "subject" | "solution" | "questions" | "compare";
 
@@ -200,7 +211,7 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
     if (tid) {
       loadTenantBranding(tid);
     }
-  }, []);
+  }, [loadTenantBranding]);
 
   const view: PortalView = location.pathname.includes("classes") || location.pathname.includes("videos")
     ? "classes" : location.pathname.includes("history") || location.pathname.includes("report")
@@ -215,20 +226,12 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
   const examPages=useMemo<ExamPage[]>(()=>examGroups.flatMap(group=>group.exams.flatMap(exam=>exam.stages.map(stage=>({groupSlug:group.slug,examSlug:exam.slug,stageSlug:stage.toLowerCase().replace(/[^a-z0-9]+/g,"-"),groupLabel:group.label,examLabel:exam.label,stageLabel:stage,categoryId:group.id,subcategoryId:exam.id,stage})))),[examGroups]);
   const selectedExamPage = examPages.find(page => location.pathname === `/dashboard/exams/${page.groupSlug}/${page.examSlug}/${page.stageSlug}`);
 
-  const filteredNavItems = useMemo(() => {
-    const modules = tenant?.enabledModules || tenant?.features;
-    if (!modules) return navItems;
-    return navItems.filter((item) => {
-      if (item.view === "test-series" && modules.testSeries === false) return false;
-      if (item.view === "classes" && modules.videoClasses === false) return false;
-      if (item.view === "current-affairs" && modules.currentAffairs === false) return false;
-      if (item.view === "documents" && modules.learningDocuments === false) return false;
-      if (item.view === "performance" && modules.performanceAnalytics === false) return false;
-      if (item.view === "announcements" && modules.announcements === false) return false;
-      if (item.view === "tests" && modules.onlineExams === false) return false;
-      return true;
-    });
-  }, [tenant]);
+  const canOpen = (target: PortalView) => {
+    const module = candidateViewModules[target];
+    return !module || tenantModuleEnabled(tenant, module);
+  };
+  const viewAllowed = canOpen(view);
+  const filteredNavItems = navItems.filter((item) => canOpen(item.view));
 
   const loadPortal = async () => {
     setLoading(true);
@@ -287,6 +290,7 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
   }, [selectedReport]);
 
   const goTo = (next: PortalView) => {
+    if (!canOpen(next)) return;
     const path = next === "tests" ? "/dashboard" : `/dashboard/${next}`;
     navigate(path);
     setProfileOpen(false);
@@ -467,6 +471,7 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
         </div>
 
         <nav className="candidate-nav">
+          {canOpen("tests") && <>
           <div className={`my-tests-nav ${view === "tests" ? "active" : ""}`} title={isDesktopCollapsed ? "My Tests" : ""}>
             <button className="my-tests-main" onClick={() => handleGoTo("tests")}>
               <span className="candidate-nav-icon">
@@ -496,6 +501,7 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
               </div>)}</div>}
             </div>)}
           </div>}
+          </>}
           {filteredNavItems.filter(item => item.view !== "tests").map(item => <button key={item.view} className={`candidate-nav-item ${view === item.view ? "active" : ""}`} onClick={() => handleGoTo(item.view)} title={isDesktopCollapsed ? item.label : ""}><span className="candidate-nav-icon">{item.icon}</span>{!isDesktopCollapsed && <span>{item.label}</span>}</button>)}
         </nav>
 
@@ -524,7 +530,7 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
             </div>
           </div>
           <div className="candidate-top-actions">
-            {view === "tests" && <div className="portal-value-help"><ValueHelpField label="Search Tests" placeholder="Search assigned tests" value={search} options={tests.map(test=>({value:test.name,label:test.name,keywords:[`${test.duration} minutes`,`${test.questions} questions`]}))} onChange={setSearch} allowFreeText compact/></div>}
+            {viewAllowed && view === "tests" && <div className="portal-value-help"><ValueHelpField label="Search Tests" placeholder="Search assigned tests" value={search} options={tests.map(test=>({value:test.name,label:test.name,keywords:[`${test.duration} minutes`,`${test.questions} questions`]}))} onChange={setSearch} allowFreeText compact/></div>}
             <div className="notification-wrap" ref={(el) => {
               if (!el) return;
               const handler = (e: MouseEvent) => {
@@ -688,7 +694,8 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
           </div>
         </header>
 
-        {view === "tests" && <section className="portal-page tests-page">
+        {!viewAllowed && <p role="status" className="portal-empty">This module is disabled for your organization.</p>}
+        {viewAllowed && view === "tests" && <section className="portal-page tests-page">
           <div className="test-tabs" role="tablist" aria-label="Test status filters">
             {(["active", "upcoming", "missed", "completed"] as TestTab[]).map(tab => (
               <button
@@ -845,13 +852,13 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
           </>}
         </section>}
 
-        {view === "classes" && <StudentClasses userId={userName} />}
+        {viewAllowed && view === "classes" && <StudentClasses userId={userName} />}
         {view === "bookmarks" && <CandidateBookmarks userId={userName} bookmarks={bookmarks} onChanged={loadBookmarks} onOpenTest={openBookmarkedTest} />}
-        {view === "documents" && <CandidateDocuments userId={userName} />}
-        {view === "announcements" && <CandidateAnnouncements userId={userName} />}
-        {view === "current-affairs" && <CurrentAffairsHub isAdmin={false} userName={userName} />}
-        {view === "performance" && <PerformanceHeatmap userName={userName} />}
-        {view === "test-series" && (
+        {viewAllowed && view === "documents" && <CandidateDocuments userId={userName} />}
+        {viewAllowed && view === "announcements" && <CandidateAnnouncements userId={userName} />}
+        {viewAllowed && view === "current-affairs" && <CurrentAffairsHub isAdmin={false} userName={userName} />}
+        {viewAllowed && view === "performance" && <PerformanceHeatmap userName={userName} />}
+        {viewAllowed && view === "test-series" && (
           <StudentTestSeriesView
             userName={userName}
             onStartExam={(examData: any) => {
@@ -899,6 +906,7 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
       {accountPanel && <div className="account-modal-backdrop" onMouseDown={() => setAccountPanel(null)}><section className="account-modal" onMouseDown={event => event.stopPropagation()}>
         <header><div><span>{accountPanel === "profile" ? "CANDIDATE ACCOUNT" : "ACCOUNT SETTINGS"}</span><h2>{accountPanel === "profile" ? "My Profile" : "Settings & Password"}</h2></div><button onClick={() => setAccountPanel(null)}>×</button></header>
         {accountPanel === "profile" ? <div className="profile-details"><div className="large-avatar">{userName.charAt(0).toUpperCase()}</div><h3>{accountInfo?.name || userName}</h3><p>Shine Candidate</p><dl><div><dt>User ID</dt><dd>{accountInfo?.userId || userName}</dd></div><div><dt>Email</dt><dd>{accountInfo?.email || "Not provided"}</dd></div><div><dt>College email</dt><dd>{accountInfo?.collegeEmail || "Not provided"}</dd></div><div><dt>Account status</dt><dd className="active-account">● {accountInfo?.isActive === false ? "Inactive" : "Active"}</dd></div></dl></div> : <div className="settings-content">
+          <DeviceSessions onLogout={onLogout} />
           <div className="settings-section"><h3>Preferences</h3><label className="setting-row"><div><strong>Email notifications</strong><small>Receive assessment and report updates.</small></div><input type="checkbox" checked={emailNotifications} onChange={e => setEmailNotifications(e.target.checked)} /></label><label className="setting-row"><div><strong>Default grid view</strong><small>Show tests as cards instead of a list.</small></div><input type="checkbox" checked={gridView} onChange={e => setGridView(e.target.checked)} /></label><button className="settings-save" onClick={savePreferences}>Save preferences</button></div>
           <div className="settings-section"><h3>Change password</h3><label>Current password<input type="password" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} /></label><label>New password<input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} /></label><button className="settings-save" disabled={savingPassword} onClick={changePassword}>{savingPassword ? "Updating…" : "Update password"}</button>{passwordMessage && <p className="settings-message">{passwordMessage}</p>}</div>
         </div>}

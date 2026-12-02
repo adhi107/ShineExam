@@ -1,11 +1,17 @@
 export function getApiBase(): string {
+  if (typeof window !== "undefined" && window.SHINE_ANDROID?.apiBaseUrl) {
+    return window.SHINE_ANDROID.apiBaseUrl.replace(/\/+$/, "");
+  }
+  if (typeof window !== "undefined" && window.SHINE_API_ORIGIN) {
+    return window.SHINE_API_ORIGIN.replace(/\/+$/, "");
+  }
   if (process.env.REACT_APP_API_BASE_URL) {
     return process.env.REACT_APP_API_BASE_URL.replace(/\/+$/, "");
   }
   if (typeof window !== "undefined" && window.location) {
     const { hostname, protocol, port } = window.location;
     if (hostname === "localhost" || hostname === "127.0.0.1") {
-      return "http://127.0.0.1:5000";
+      return `${protocol}//${hostname}:5000`;
     }
     // If frontend is on a dedicated client port (e.g. 3000, 5173, 8080), route backend API calls to port 5000 on that same host
     if (port && port !== "80" && port !== "443" && port !== "5000") {
@@ -38,7 +44,14 @@ export function getMediaUrl(url?: string): string {
   let cleanUrl = url.replace(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, "");
 
   if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
-    return cleanUrl.replace(/\/uploads\//g, "/api/uploads/");
+    try {
+      const media = new URL(cleanUrl);
+      if (media.origin === new URL(getApiBase()).origin) {
+        media.pathname = media.pathname.replace(/^\/(?:api\/)*uploads\//, "/api/uploads/");
+        return media.toString();
+      }
+    } catch { /* Preserve the existing image/player error path for invalid URLs. */ }
+    return cleanUrl;
   }
   const base = getApiBase();
   const rootBase = base.replace(/\/api$/, "");
@@ -64,6 +77,11 @@ let isAlertingSuspension = false;
 
 async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
+    if (res.status === 401 && !res.url.includes('/auth/login') && !res.url.includes('/auth/session')) {
+      clearApiCache();
+      sessionStorage.clear();
+      window.location.assign('/login');
+    }
     let message = "Request failed";
     let isBlocked = false;
     try {
@@ -99,6 +117,7 @@ async function handleResponse<T>(res: Response): Promise<T> {
 
 // In-flight GET promise deduplication map to prevent simultaneous duplicate network requests
 const inFlightRequests = new Map<string, Promise<any>>();
+const inFlightIds = new Map<string, symbol>();
 
 // Short TTL response cache (in milliseconds) for GET requests to eliminate duplicate cascading calls
 interface CacheEntry {
@@ -107,8 +126,12 @@ interface CacheEntry {
 }
 const responseCache = new Map<string, CacheEntry>();
 const CACHE_TTL_MS = 1200; // 1.2 seconds window for debouncing identical React renders/mounts
+let cacheEpoch = 0;
 
 export function clearApiCache(pathPrefix?: string) {
+  cacheEpoch++;
+  inFlightRequests.clear();
+  inFlightIds.clear();
   if (!pathPrefix) {
     responseCache.clear();
     return;
@@ -126,6 +149,7 @@ export interface ApiGetOptions {
 }
 
 export async function apiGet<T>(url: string, options?: ApiGetOptions): Promise<T> {
+  const requestEpoch = cacheEpoch;
   const fullUrl = buildUrl(url);
   const authHeaders = getAuthHeaders();
   const cacheKey = `${fullUrl}::${JSON.stringify(authHeaders)}`;
@@ -147,18 +171,30 @@ export async function apiGet<T>(url: string, options?: ApiGetOptions): Promise<T
   }
 
   // 3. Initiate new fetch request
+  const requestId = Symbol();
+  inFlightIds.set(cacheKey, requestId);
   const fetchPromise = (async () => {
     try {
       const res = await fetch(fullUrl, {
+        cache: bypassCache ? "no-store" : "default",
         headers: {
           ...authHeaders,
         },
       });
       const data = await handleResponse<T>(res);
-      responseCache.set(cacheKey, { data, timestamp: Date.now() });
+      if (requestEpoch === cacheEpoch && inFlightIds.get(cacheKey) === requestId) {
+        if (/\bno-store\b/i.test(res.headers?.get("Cache-Control") ?? "")) {
+          responseCache.delete(cacheKey);
+        } else {
+          responseCache.set(cacheKey, { data, timestamp: Date.now() });
+        }
+      }
       return data;
     } finally {
-      inFlightRequests.delete(cacheKey);
+      if (inFlightIds.get(cacheKey) === requestId) {
+        inFlightRequests.delete(cacheKey);
+        inFlightIds.delete(cacheKey);
+      }
     }
   })();
 

@@ -37,7 +37,7 @@ function resolveVideoEmbedUrl(url?: string): string {
   const ytMatch = clean.match(/(?:youtube\.com\/(?:shorts\/|watch\?v=|embed\/|live\/)|youtu\.be\/(?:shorts\/)?)([A-Za-z0-9_-]+)/i);
   if (ytMatch) {
     const vid = ytMatch[1].split("?")[0].split("&")[0];
-    return `https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&rel=0&modestbranding=1&iv_load_policy=3&playsinline=1&enablejsapi=1&fs=1${origin ? `&origin=${origin}` : ""}`;
+    return `https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&rel=0&modestbranding=1&iv_load_policy=3&playsinline=1&enablejsapi=1&fs=0${origin ? `&origin=${origin}` : ""}`;
   }
   // Vimeo
   const vimeoMatch = clean.match(/vimeo\.com\/(?:video\/)?(\d+)/i);
@@ -85,7 +85,6 @@ export const StudentClasses: React.FC<StudentClassesProps> = ({ userId }) => {
   const [seekFeedback, setSeekFeedback] = useState<{ text: string; side: "left" | "right" } | null>(null);
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(0);
-  const [isPiPActive, setIsPiPActive] = useState<boolean>(false);
 
   // Map of generated local video thumbnails
   const [localThumbs, setLocalThumbs] = useState<Record<string, string>>(localThumbnailCache);
@@ -236,19 +235,6 @@ export const StudentClasses: React.FC<StudentClassesProps> = ({ userId }) => {
     }
   };
 
-  const togglePiP = async () => {
-    if (!videoRef.current) return;
-    try {
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
-        setIsPiPActive(false);
-      } else {
-        await videoRef.current.requestPictureInPicture();
-        setIsPiPActive(true);
-      }
-    } catch {}
-  };
-
   const toggleFullscreen = () => {
     if (!playerScreenRef.current) return;
     if (!document.fullscreenElement) {
@@ -314,8 +300,6 @@ export const StudentClasses: React.FC<StudentClassesProps> = ({ userId }) => {
         }
       } else if (e.key === "f" || e.key === "F") {
         toggleFullscreen();
-      } else if (e.key === "p" || e.key === "P") {
-        togglePiP();
       } else if (e.key >= "0" && e.key <= "9") {
         if (videoRef.current && videoRef.current.duration) {
           const fraction = parseInt(e.key, 10) / 10;
@@ -564,7 +548,7 @@ export const StudentClasses: React.FC<StudentClassesProps> = ({ userId }) => {
                 onContextMenu={(e) => e.preventDefault()}
               >
                 {/* Forensic Watermark */}
-                <DynamicWatermark module="classes" userId={userId} opacity={0.16} isBold={true} />
+                <DynamicWatermark module="classes" opacity={0.16} isBold={true} contained />
 
                 {/* Double-Tap / Seek Animation Overlay */}
                 {seekFeedback && (
@@ -605,13 +589,13 @@ export const StudentClasses: React.FC<StudentClassesProps> = ({ userId }) => {
                     ref={videoRef}
                     src={getMediaUrl(activeClass.videoUrl || activeClass.embedUrl)}
                     controls
-                    controlsList="nodownload noremoteplayback"
+                    controlsList="nodownload noremoteplayback nofullscreen"
                     autoPlay
                     playsInline
                     preload="auto"
                     className="student-video-element"
                     onContextMenu={(e) => e.preventDefault()}
-                    disablePictureInPicture={false}
+                    disablePictureInPicture
                     onLoadedData={handleVideoLoaded}
                     onCanPlay={() => setIsBuffering(false)}
                     onWaiting={() => setIsBuffering(true)}
@@ -650,8 +634,7 @@ export const StudentClasses: React.FC<StudentClassesProps> = ({ userId }) => {
                       src={resolveVideoEmbedUrl(activeClass.embedUrl || activeClass.videoUrl || activeClass.originalUrl)}
                       title={activeClass.title}
                       className={`student-iframe-element ${iframeLoaded ? "iframe-ready" : "iframe-loading"}`}
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; fullscreen; picture-in-picture"
-                      allowFullScreen
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope"
                       referrerPolicy="strict-origin-when-cross-origin"
                       loading="eager"
                       onLoad={() => {
@@ -710,14 +693,6 @@ export const StudentClasses: React.FC<StudentClassesProps> = ({ userId }) => {
                         {spd}x
                       </button>
                     ))}
-                    <button
-                      type="button"
-                      className={`speed-pill ${isPiPActive ? "active" : ""}`}
-                      onClick={togglePiP}
-                      title="Picture-in-Picture (P)"
-                    >
-                      📺 PiP
-                    </button>
                     <button
                       type="button"
                       className="speed-pill"

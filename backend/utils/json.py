@@ -10,5 +10,5 @@ def to_jsonable(value):
     if isinstance(value, list):
         return [to_jsonable(v) for v in value]
     if isinstance(value, dict):
-        return {k: to_jsonable(v) for k, v in value.items()}
+        return {k: to_jsonable(v) for k, v in value.items() if k not in {"password", "passwordHash", "oldPassword"}}
     return value

@@ -6,11 +6,12 @@ and automatic provisioning of the default organization and Super Admin.
 """
 
 from datetime import datetime
-from flask import request
+from flask import request, g
 from config.db import get_db
 
 DEFAULT_TENANT_ID = "default"
 DEFAULT_ORG_NAME = "Main Organization"
+PLATFORM_TENANT_IDS = {"all", "global"}
 
 
 def get_request_tenant_id(user_doc=None) -> str:
@@ -21,6 +22,10 @@ def get_request_tenant_id(user_doc=None) -> str:
       2. Super Admin requested tenantId from header 'X-Tenant-Id' or query param 'tenantId'
       3. Default fallback
     """
+    if getattr(g, "current_user", None):
+        return g.tenant_id
+    if g.get("verified_tenant_id"):
+        return g.verified_tenant_id
     if user_doc:
         user_role = user_doc.get("role", "")
         # If user is admin or answerer, their tenant is strictly fixed
@@ -70,6 +75,7 @@ def build_tenant_filter(tenant_id: str, field_name: str = "tenantId") -> dict:
 
 
 DEFAULT_ORG_MODULES = {
+    "enrollment": True,          # Student enrollment and optional subjects
     "testSeries": True,          # Test Series & Descriptive Assessments
     "onlineExams": True,         # Online Objective Examination Tests
     "videoClasses": True,        # Video Lecture Classes & Streaming
@@ -114,6 +120,14 @@ DEFAULT_TENANT_FEATURES = {
 }
 
 
+def enabled_org_modules(org):
+    org = org or {}
+    features = org.get("features")
+    configured = org.get("enabledModules")
+    legacy = {key: features[key] for key in DEFAULT_ORG_MODULES if key in features} if isinstance(features, dict) else {}
+    return {**DEFAULT_ORG_MODULES, **legacy, **(configured if isinstance(configured, dict) else {})}
+
+
 def get_tenant_branding(tenant_id: str) -> dict:
     """Fetch branding, feature flags, and module governance for a given tenant ID with strict tenant isolation."""
     db = get_db()
@@ -129,8 +143,7 @@ def get_tenant_branding(tenant_id: str) -> dict:
 
     org_features = (org.get("features") if org and isinstance(org.get("features"), dict) else {}) or {}
     custom_modules = (org.get("customModuleFlags") if org and isinstance(org.get("customModuleFlags"), dict) else {}) or {}
-    org_modules = (org.get("enabledModules") if org and isinstance(org.get("enabledModules"), dict) else {}) or {}
-    enabled_modules = {**DEFAULT_ORG_MODULES, **org_modules}
+    enabled_modules = enabled_org_modules(org)
     features = {**DEFAULT_TENANT_FEATURES, **org_features, **custom_modules, **enabled_modules}
 
     if org:
@@ -213,7 +226,9 @@ def ensure_default_organization(db):
 
 
 def ensure_super_admin(db):
-    """Ensure Super Admin account exists with requested credentials."""
+    """Provision once only with explicitly supplied infrastructure credentials."""
+    import os
+    from utils.authentication import password_hash
     super_admin = db.users.find_one({
         "$or": [
             {"userId": "superadmin"},
@@ -223,26 +238,17 @@ def ensure_super_admin(db):
     })
     now = datetime.utcnow()
     if not super_admin:
+        initial_password = os.getenv("SHINE_BOOTSTRAP_ADMIN_PASSWORD", "")
+        if len(initial_password) < 12:
+            return
         db.users.insert_one({
             "userId": "superadmin",
             "name": "Super Admin",
             "email": "superadmin@shineexam.com",
-            "password": "12345",
+            "password": password_hash(initial_password),
             "role": "super_admin",
             "tenantId": "global",
             "isActive": True,
             "createdAt": now,
             "lastLoginAt": None,
         })
-    else:
-        # Update existing super admin record with name and password
-        db.users.update_one(
-            {"_id": super_admin["_id"]},
-            {"$set": {
-                "name": "Super Admin",
-                "password": "12345",
-                "role": "super_admin",
-                "tenantId": "global",
-                "isActive": True,
-            }}
-        )

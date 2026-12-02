@@ -67,6 +67,8 @@ def upload_paper_attachment():
     unique_name = f"{uuid.uuid4().hex}_{filename}"
     save_path = UPLOAD_ATTACHMENTS_DIR / unique_name
     file.save(save_path)
+    from utils.media_access import register_upload
+    register_upload(save_path)
     file_size = save_path.stat().st_size
 
     file_url = f"/uploads/attachments/{unique_name}"

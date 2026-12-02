@@ -23,22 +23,54 @@ import re
 import uuid
 from datetime import datetime, timedelta
 from bson import ObjectId
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
+from pymongo import ReturnDocument
 from werkzeug.utils import secure_filename
 
-from config.db import get_db
+from config.db import get_db, get_raw_db
+from routes.admin_audit import get_audit_logs
+from utils.error_diagnostics import error_journal
 from utils.json import to_jsonable
 from utils.security import audit_log
 from utils.tenant import (
     DEFAULT_TENANT_ID,
     DEFAULT_ORG_NAME,
     DEFAULT_ORG_MODULES,
+    PLATFORM_TENANT_IDS,
     ensure_default_organization,
     ensure_super_admin,
     build_tenant_filter,
+    enabled_org_modules,
 )
 
 super_admin_bp = Blueprint("super_admin", __name__)
+
+
+@super_admin_bp.before_request
+def require_super_admin():
+    user = g.get("current_user")
+    if not user or user.get("role") != "super_admin":
+        return jsonify({"error": "Super administrator permission required"}), 403
+
+
+@super_admin_bp.after_request
+def prevent_platform_response_caching(response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@super_admin_bp.get("/system/error-logs")
+def get_backend_error_logs():
+    journal = error_journal()
+    days = journal.retained_days()
+    selected = request.args.get("date", days[0])
+    if selected not in days:
+        return jsonify({"error": "Select a date within the last seven days"}), 400
+
+    return jsonify({"date": selected, "days": days, "logs": journal.recent(selected)})
+
+
+super_admin_bp.add_url_rule("/system/audit-logs", view_func=get_audit_logs)
 
 
 def _sanitize_tenant_id(text: str) -> str:
@@ -136,7 +168,7 @@ def list_organizations():
 
         item = to_jsonable(org)
         item["id"] = str(org["_id"])
-        item["enabledModules"] = {**DEFAULT_ORG_MODULES, **(org.get("enabledModules") or {})}
+        item["enabledModules"] = enabled_org_modules(org)
         item["adminsCount"] = admins_cnt
         item["candidatesCount"] = cand_cnt
         item["examsCount"] = exams_cnt
@@ -181,7 +213,7 @@ def get_organization(org_id):
 
     res = to_jsonable(org)
     res["id"] = str(org["_id"])
-    res["enabledModules"] = {**DEFAULT_ORG_MODULES, **(org.get("enabledModules") or {})}
+    res["enabledModules"] = enabled_org_modules(org)
     res["admins"] = to_jsonable(admins)
     res["adminsCount"] = len(admins)
     res["candidatesCount"] = db.users.count_documents({**filter_q, "role": "answerer"})
@@ -200,6 +232,8 @@ def create_organization():
         return jsonify({"error": "Organization name is required"}), 400
 
     tenant_id = _sanitize_tenant_id(raw_tenant_id or name)
+    if tenant_id in PLATFORM_TENANT_IDS:
+        return jsonify({"error": "This tenant ID is reserved. Choose another ID."}), 400
 
     db = get_db()
     # Ensure tenantId is unique
@@ -277,6 +311,8 @@ def update_organization(org_id):
     if "tenantId" in payload and payload["tenantId"]:
         new_tenant_id = _sanitize_tenant_id(str(payload["tenantId"]))
         if new_tenant_id != old_tenant_id:
+            if new_tenant_id in PLATFORM_TENANT_IDS:
+                return jsonify({"error": "This tenant ID is reserved. Choose another ID."}), 400
             conflict = db.organizations.find_one({"tenantId": new_tenant_id, "_id": {"$ne": org["_id"]}})
             if conflict:
                 return jsonify({"error": f"Tenant ID '{new_tenant_id}' is already in use by another organization."}), 400
@@ -399,6 +435,8 @@ def upload_organization_logo():
     filename = f"logo_{uuid.uuid4().hex[:10]}{ext}"
     dest_path = os.path.join(uploads_dir, filename)
     file.save(dest_path)
+    from utils.media_access import register_upload
+    register_upload(dest_path)
 
     logo_url = f"/uploads/logos/{filename}"
     return jsonify({"success": True, "logoUrl": logo_url, "filename": filename})
@@ -693,22 +731,24 @@ def get_tenant_modules(tenant_id):
     if not org:
         return jsonify({"error": "Organization not found"}), 404
 
-    from utils.tenant import DEFAULT_ORG_MODULES
-    org_modules = (org.get("enabledModules") if org and isinstance(org.get("enabledModules"), dict) else {}) or {}
     return jsonify({
         "tenantId": org.get("tenantId"),
         "name": org.get("name"),
-        "modules": {**DEFAULT_ORG_MODULES, **org_modules}
+        "modules": enabled_org_modules(org),
     })
 
 
 @super_admin_bp.put("/tenants/<tenant_id>/modules")
 def update_tenant_modules(tenant_id):
     """Super Admin: Toggle core modules on/off for a specific organization."""
-    db = get_db()
-    payload = request.get_json(silent=True) or {}
-    modules_payload = payload.get("modules") or payload
+    payload = request.get_json(silent=True)
+    changes = payload.get("modules", payload) if isinstance(payload, dict) else None
+    if not isinstance(changes, dict) or not changes or any(
+        key not in DEFAULT_ORG_MODULES or not isinstance(value, bool) for key, value in changes.items()
+    ):
+        return jsonify({"error": "Provide known module IDs and boolean values"}), 400
 
+    db = get_raw_db()
     org = db.organizations.find_one({
         "$or": [{"tenantId": tenant_id}, {"slug": tenant_id}]
     })
@@ -718,31 +758,26 @@ def update_tenant_modules(tenant_id):
     if not org:
         return jsonify({"error": "Organization not found"}), 404
 
-    from utils.tenant import DEFAULT_ORG_MODULES
-    curr_modules = (org.get("enabledModules") if org and isinstance(org.get("enabledModules"), dict) else {}) or {}
-    merged_modules = {**DEFAULT_ORG_MODULES, **curr_modules}
-
-    for key, val in modules_payload.items():
-        if key in DEFAULT_ORG_MODULES or key in merged_modules:
-            merged_modules[key] = bool(val)
-
-    curr_features = org.get("features") or {}
-    for k, v in merged_modules.items():
-        curr_features[k] = v
-
-    db.organizations.update_one(
+    # Merge only the submitted flags in one write, including legacy null settings.
+    updated = db.organizations.find_one_and_update(
         {"_id": org["_id"]},
-        {"$set": {
-            "enabledModules": merged_modules,
-            "features": curr_features,
-            "updatedAt": datetime.utcnow()
-        }}
+        [{"$set": {
+            field: {"$mergeObjects": [
+                {"$cond": [{"$eq": [{"$type": f"${field}"}, "object"]}, f"${field}", {}]},
+                changes,
+            ]}
+            for field in ("enabledModules", "features")
+        }}, {"$set": {"updatedAt": "$$NOW"}}],
+        return_document=ReturnDocument.AFTER,
     )
+    if not updated:
+        return jsonify({"error": "Organization not found"}), 404
+    merged_modules = enabled_org_modules(updated)
 
     audit_log(
         action="TENANT_MODULES_UPDATED",
         user_id="superadmin",
-        details={"tenantId": org.get("tenantId"), "modules": merged_modules},
+        details={"tenantId": org.get("tenantId"), "modules": changes},
     )
 
     return jsonify({
@@ -751,10 +786,6 @@ def update_tenant_modules(tenant_id):
         "tenantId": org.get("tenantId"),
         "modules": merged_modules
     })
-
-    updated = db.organizations.find_one({"_id": org["_id"]})
-    return jsonify({"success": True, "organization": to_jsonable(updated)})
-
 
 # ─────────────────────────────────────────────────────────────
 # Global System Health & Telemetry Diagnostics

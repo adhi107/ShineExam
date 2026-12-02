@@ -16,7 +16,7 @@ import { useScreenProtection } from './useScreenProtection';
 import { useVideoOverlayProtection } from './useVideoOverlayProtection';
 import { useSecurityContext } from './SecurityContext';
 import DynamicWatermark from './DynamicWatermark';
-import { buildUrl } from '../services/api';
+import { apiGet, buildUrl, getAuthHeaders } from '../services/api';
 import './security.css';
 
 export type ProtectedModuleType = 'exam' | 'results' | 'documents' | 'classes' | 'dashboard';
@@ -46,6 +46,7 @@ interface SensitiveContentProps {
 interface ViolationResult {
   blocked: boolean;
   warned: boolean;
+  warningOnly?: boolean;
   attempt: number;
   allowedAttempts: number;
   remainingAttempts: number;
@@ -71,13 +72,13 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
   exemptOnSubmit = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const { userId: ctxUserId, sessionId, clearSession } = useSecurityContext();
+  const { userId: ctxUserId, profile, clearSession } = useSecurityContext();
   const userId = userIdProp || ctxUserId || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('userId') || '' : '');
 
   // === Dynamic Module Protection Status ===
   const [isModuleProtected, setIsModuleProtected] = useState<boolean>(true);
-  // === Strict lock — admin controlled: true = block on threshold, false = warn only ===
-  const [isStrictLock, setIsStrictLock] = useState<boolean>(true);
+  const [policyLoaded, setPolicyLoaded] = useState(false);
+  const [reportError, setReportError] = useState(false);
 
   // === Suspension state (permanent block) ===
   const [isPermanentlySuspended, setIsPermanentlySuspended] = useState<boolean>(false);
@@ -89,6 +90,7 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
     attempt: number;
     allowedAttempts: number;
     remainingAttempts: number;
+    warningOnly?: boolean;
     message: string;
   } | null>(null);
 
@@ -96,81 +98,58 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
   const violationInFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
-    window.ShineAndroid?.setSensitive(isModuleProtected && !exemptOnSubmit);
+    window.ShineAndroid?.setSensitive(isModuleProtected);
     return () => window.ShineAndroid?.setSensitive(false);
-  }, [isModuleProtected, exemptOnSubmit]);
+  }, [isModuleProtected]);
 
-  // Fetch active public security config to check if this module is protected
   useEffect(() => {
-    fetch(buildUrl('/public/security/config'))
-      .then((res) => res.json())
-      .then((data) => {
-        if (Array.isArray(data.screenshotProtectedModules)) {
-          const protectedList: string[] = data.screenshotProtectedModules;
-          setIsModuleProtected(protectedList.includes(module));
-        }
-        // Read strict lock mode — if disabled, only warn, never block
-        if (typeof data.strictScreenshotLock === 'boolean') {
-          setIsStrictLock(data.strictScreenshotLock);
-        }
-      })
-      .catch(() => {
-        // Fallback: active for exam and results
-        setIsModuleProtected(['exam', 'results', 'documents', 'classes'].includes(module));
-        setIsStrictLock(true);
-      });
-  }, [module]);
+    let disposed = false;
+    setPolicyLoaded(false);
+    const loadPolicy = async () => {
+      try {
+        const policy = await apiGet<{ screenshotProtectedModules: string[] }>('/public/security/config', { bypassCache: true });
+        if (disposed) return;
+        setIsModuleProtected(policy.screenshotProtectedModules.includes(module));
+        setPolicyLoaded(true);
+      } catch {
+        if (!disposed) setPolicyLoaded(false);
+      }
+    };
+    void loadPolicy();
+    return () => { disposed = true; };
+  }, [module, profile?.sessionId]);
 
   const callViolationBlock = useCallback(async (reason: 'screenshot' | 'recording'): Promise<ViolationResult | null> => {
-    const activeUserId = userId || sessionStorage.getItem('userId') || '';
-    if (!activeUserId) return null;
-
-    const activeTenantId = (typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem('activeTenantId') || sessionStorage.getItem('tenantId')) : null) || 'default';
-
-    const payload = JSON.stringify({
-      userId: activeUserId,
-      reason,
-      sessionId: sessionId || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('securitySessionId') || '' : ''),
-      module,
-      tenantId: activeTenantId,
-    });
-
-    // Single awaited fetch — no sendBeacon to avoid double-counting violations in the DB.
-    // sendBeacon + fetch = 2 records per violation, which shifts attempt counts and breaks blocking logic.
+    if (profile?.role !== 'answerer' || !profile.sessionId) return null;
     try {
-      const res = await fetch(buildUrl('/security/violation/block'), {
+      const response = await fetch(buildUrl('/security/violation/block'), {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Tenant-Id': activeTenantId,
-          'X-User-Id': activeUserId,
-        },
-        body: payload,
-        // keepalive: true ensures the request completes even if user navigates away
+        credentials: 'include',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reason, module, sessionId: profile.sessionId, eventId: window.crypto?.randomUUID?.(),
+        }),
         keepalive: true,
       });
-      if (res.ok) {
-        return await res.json() as ViolationResult;
-      }
+      const result = await response.json();
+      if (response.ok || (response.status === 403 && result.blocked === true)) return result as ViolationResult;
     } catch {
-      // Backend offline — return a local "block" if strict mode is on to be safe
-      if (isStrictLock) {
-        return { blocked: true, warned: false, attempt: 1, allowedAttempts: 1, remainingAttempts: 0, message: 'Connection error — applying local security block.' };
-      }
+      return null;
     }
     return null;
-  }, [userId, sessionId, module, isStrictLock]);
+  }, [module, profile]);
 
   const triggerViolation = useCallback(async (reason: 'screenshot' | 'recording') => {
     // Exempt if user is submitting the exam
     if (exemptOnSubmit) return;
 
     // If this module is not in the protected list, bypass
-    if (!isModuleProtected) return;
+    if (!isModuleProtected || !policyLoaded || profile?.role !== 'answerer') return;
 
     // Avoid duplicate rapid calls
     if (violationInFlightRef.current || isPermanentlySuspended) return;
     violationInFlightRef.current = true;
+    setReportError(false);
 
     try {
       const result = await callViolationBlock(reason);
@@ -185,20 +164,27 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
           attempt: result.attempt,
           allowedAttempts: result.allowedAttempts,
           remainingAttempts: result.remainingAttempts,
+          warningOnly: result.warningOnly,
           message: result.message,
         });
         setTimeout(() => setWarningBanner(null), 8000);
+      } else if (!result) {
+        setReportError(true);
       }
     } finally {
       setTimeout(() => { violationInFlightRef.current = false; }, 2000);
     }
-  }, [exemptOnSubmit, isModuleProtected, isPermanentlySuspended, callViolationBlock]);
+  }, [exemptOnSubmit, isModuleProtected, isPermanentlySuspended, policyLoaded, profile?.role, callViolationBlock]);
+
+  const reportScreenshot = useCallback(() => { void triggerViolation('screenshot'); }, [triggerViolation]);
+  const reportRecording = useCallback(() => { void triggerViolation('recording'); }, [triggerViolation]);
 
   const {
     isPageHidden,
     isScreenSharing,
     isWindowBlurred,
   } = useScreenProtection({
+    enableCaptureProtection: isModuleProtected && !exemptOnSubmit,
     blockCopy: isModuleProtected && !exemptOnSubmit,
     blockContextMenu: isModuleProtected && !exemptOnSubmit,
     blockDrag: isModuleProtected && !exemptOnSubmit,
@@ -207,16 +193,8 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
     enableBlurDetection: isModuleProtected && !exemptOnSubmit,
     // Block MediaRecorder-based screen recording
     blockMediaRecorder: isModuleProtected && !exemptOnSubmit,
-    onPrintScreenAttempt: () => {
-      if (!exemptOnSubmit && isModuleProtected) {
-        triggerViolation('screenshot');
-      }
-    },
-    onScreenShareStart: () => {
-      if (!exemptOnSubmit && isModuleProtected) {
-        triggerViolation('recording');
-      }
-    },
+    onPrintScreenAttempt: reportScreenshot,
+    onScreenShareStart: reportRecording,
   });
 
   // Hardware GPU video overlay
@@ -258,6 +236,7 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
     <div
       ref={containerRef}
       className={wrapperClasses}
+      data-capture-protected={isModuleProtected}
       onCopy={(e) => {
         if (!isModuleProtected) return;
         const t = e.target as HTMLElement;
@@ -294,6 +273,7 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
       )}
 
       {/* ── Warning Banner (Grace period — threshold NOT yet reached) ── */}
+      {reportError && <p className="shine-capture-report-error" role="status">The capture report could not be saved. Check your connection.</p>}
       {!isPermanentlySuspended && warningBanner?.visible && (
         <div className="shine-violation-warning-banner" role="alert">
           <div className="shine-violation-warning-inner">
@@ -304,9 +284,9 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
               </svg>
             </div>
             <div className="shine-violation-warning-text">
-              <strong>Security Warning — Attempt {warningBanner.attempt} of {warningBanner.allowedAttempts}</strong>
+              <strong>Capture warning{!warningBanner.warningOnly && ` — Attempt ${warningBanner.attempt} of ${warningBanner.allowedAttempts}`}</strong>
               <span>
-                {warningBanner.remainingAttempts > 0
+                {warningBanner.warningOnly ? warningBanner.message : warningBanner.remainingAttempts > 0
                   ? `${warningBanner.remainingAttempts} attempt${warningBanner.remainingAttempts !== 1 ? 's' : ''} remaining before your account is permanently blocked.`
                   : 'This was your final warning. Next attempt will permanently block your account.'}
               </span>

@@ -68,6 +68,12 @@
   opacity: 1 !important;
 }
 
+.shine-watermark-canvas.shine-watermark-canvas--contained {
+  position: absolute !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
 /* ═══════════════════════════════════════════════════════════
    2b. ANTI-CAPTURE LAYER
    ═══════════════════════════════════════════════════════════ */
@@ -904,4 +910,16 @@
   .shine-violation-warning-icon {
     display: none;
   }
+}
+@media print {
+  .shine-sensitive-content[data-capture-protected="true"] {
+    visibility: hidden !important;
+  }
+}
+
+.shine-capture-report-error {
+  padding: 10px 14px;
+  background: #fff7ed;
+  color: #9a3412;
+  border-radius: 8px;
 }

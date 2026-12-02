@@ -4,10 +4,24 @@ backend/utils/audit.py
 Centralized audit event logging helper for administrator and candidate actions.
 """
 
-from datetime import datetime
-from flask import request, has_request_context
-from config.db import get_db
-from utils.tenant import get_request_tenant_id, DEFAULT_TENANT_ID
+from datetime import datetime, timezone
+from flask import g, has_request_context, request
+from config.db import get_raw_db
+from utils.error_diagnostics import record_exception
+from utils.tenant import DEFAULT_TENANT_ID
+
+
+def audit_scope(actor=None):
+    """Assign visibility using a verified account or the verified portal domain."""
+    portal = None
+    if has_request_context():
+        actor = g.get("current_user") or actor
+        portal = g.get("verified_tenant_id")
+    if actor:
+        role = actor.get("role")
+        tenant = "global" if role == "super_admin" else actor.get("tenantId") or DEFAULT_TENANT_ID
+        return tenant, role
+    return portal or "global", None
 
 
 def log_audit_event(action: str, details: dict = None, severity: str = "info", category: str = "admin", user_id: str = None):
@@ -16,9 +30,9 @@ def log_audit_event(action: str, details: dict = None, severity: str = "info", c
     Automatically captures request context (IP, user agent, tenant) if available.
     """
     try:
-        db = get_db()
-        now = datetime.utcnow().isoformat()
-        tenant_id = get_request_tenant_id() or DEFAULT_TENANT_ID
+        db = get_raw_db()
+        now = datetime.now(timezone.utc)
+        tenant_id, actor_role = audit_scope()
         ip_addr = "127.0.0.1"
         req_path = ""
         uid = user_id or "system_admin"
@@ -31,6 +45,7 @@ def log_audit_event(action: str, details: dict = None, severity: str = "info", c
 
         doc = {
             "tenantId": tenant_id,
+            "actorRole": actor_role,
             "action": action.upper(),
             "category": category,
             "severity": severity,
@@ -42,6 +57,6 @@ def log_audit_event(action: str, details: dict = None, severity: str = "info", c
             "createdAt": now,
         }
         db.audit_logs.insert_one(doc)
-    except Exception as e:
+    except Exception as error:
         # Never crash the primary request if logging encounters a transient DB issue
-        print(f"[Audit Log Warning] Failed to insert audit log: {e}")
+        record_exception(error, "Could not write audit event", kind="database")
