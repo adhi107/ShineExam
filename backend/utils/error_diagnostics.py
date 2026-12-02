@@ -20,6 +20,8 @@ from flask import Flask, current_app, g, has_app_context, has_request_context, r
 from flask.json.provider import DefaultJSONProvider
 from pymongo.errors import PyMongoError
 from pymongo.monitoring import CommandListener
+from werkzeug.exceptions import HTTPException
+from config.settings import settings
 
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -155,6 +157,9 @@ class ErrorJournal:
         }
         if has_request_context():
             event.update(requestId=_request_id(), method=request.method, route=route_template())
+            tenant = g.get("verified_tenant_id") or (g.get("current_user") or {}).get("tenantId")
+            if isinstance(tenant, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", tenant):
+                event["tenantId"] = tenant
         # Single append per record keeps worker writes independent.
         folder = self.root / now.strftime("%Y-%m") / now.date().isoformat()
         name = Path(file).stem
@@ -209,15 +214,33 @@ class ErrorJournal:
 DEFAULT_JOURNAL = ErrorJournal(os.getenv("BACKEND_ERROR_LOG_DIR") or BACKEND / "logs")
 
 
-def error_journal():
+def error_journal() -> ErrorJournal | None:
     if has_app_context():
-        return current_app.extensions.get("backend_error_journal", DEFAULT_JOURNAL)
-    return DEFAULT_JOURNAL
+        journal = current_app.extensions.get("backend_error_journal")
+        if journal is not None:
+            return journal
+    return DEFAULT_JOURNAL if settings.ERROR_LOG_ENABLED else None
+
+
+def _record_event(journal, kind, message, **fields):
+    try:
+        journal.record(kind, message, **fields)
+        return True
+    except Exception:
+        logger.warning("Backend error journal could not record an event")
+        return False
 
 
 def record_exception(error, message, *, kind="exception"):
-    error_journal().record(kind, message, exception=error, location=_exception_location(error) or _caller_location())
+    journal = error_journal()
+    if journal is not None:
+        _record_event(journal, kind, message, exception=error, location=_exception_location(error) or _caller_location())
 
+
+def record_security_event(message):
+    journal = error_journal()
+    if journal is not None:
+        _record_event(journal, "security", message, location=_caller_location())
 
 
 class ErrorResponseJSONProvider(DefaultJSONProvider):
@@ -235,14 +258,14 @@ class DiagnosticsFlask(Flask):
 
     def log_exception(self, exc_info):
         error = exc_info[1]
-        try:
-            error_journal().record("database" if isinstance(error, PyMongoError) else "exception",
-                                   "Unhandled backend exception", status=500, exception=error,
-                                   location=_exception_location(error) or _endpoint_location())
-            g.diagnostic_exception_logged = True
-        except Exception:
-            logger.warning("Backend error journal could not capture an exception")
-        super().log_exception(exc_info)
+        journal = error_journal()
+        if journal is not None:
+            kind = "database" if isinstance(error, PyMongoError) else "exception"
+            g.diagnostic_exception_logged = _record_event(
+                journal, kind, "Unhandled backend exception", status=500, exception=error,
+                location=_exception_location(error) or _endpoint_location(),
+            )
+        self.logger.error("Unhandled backend exception (reference %s)", _request_id())
 
     def handle_http_exception(self, error):
         g.diagnostic_http_error = error
@@ -250,35 +273,43 @@ class DiagnosticsFlask(Flask):
 
 
 def record_api_failure(response):
-    try:
-        _capture_api_failure(response)
-    except Exception:
-        logger.warning("Backend error journal could not capture a response")
-    return response
-
-
-def _capture_api_failure(response):
     journal = error_journal()
-    journal.prune()
+    if journal is not None:
+        try:
+            journal.prune()
+        except Exception:
+            logger.warning("Backend error journal could not be pruned")
     status = response.status_code
     if status < 400:
-        return
+        return response
     error = getattr(response, "diagnostic_exception", None) or g.get("diagnostic_http_error")
     response_location = getattr(response, "diagnostic_location", None) or _endpoint_location()
     location = (_exception_location(error) if error is not None else None) or response_location
     body = None
     if response.is_json and not response.is_streamed and (response.content_length or 0) <= 8192:
         body = response.get_json(silent=True)
-    public_error = body.get("error") if error is None and isinstance(body, dict) else None
+    public_error = body.get("error") if isinstance(body, dict) else None
     if not (isinstance(public_error, str) and response_location and public_error in _public_error_literals(response_location[0])):
         public_error = None
-    if not g.get("diagnostic_exception_logged"):
+    if journal is not None and not g.get("diagnostic_exception_logged"):
         try:
             message = HTTPStatus(status).phrase
         except ValueError:
             message = "HTTP error"
         kind = "database" if isinstance(error, PyMongoError) else "api"
-        journal.record(kind, public_error or message, location=location, exception=error, status=status)
+        _record_event(journal, kind, public_error or message, location=location, exception=error, status=status)
+    if status >= 500 and error is not None and not isinstance(error, HTTPException) and response.is_json:
+        if isinstance(body, dict):
+            for key in ("error", "message", "details"):
+                if key in body:
+                    body[key] = (public_error if key == "error" else None) or "Internal server error"
+            for key in ("trace", "traceback"):
+                body.pop(key, None)
+            response.set_data(current_app.json.dumps(body) + "\n")
+        elif not response.is_streamed:
+            response.set_data(current_app.json.dumps({"error": "Internal server error"}) + "\n")
+    response.headers.setdefault("X-Request-ID", _request_id())
+    return response
 
 
 class MongoErrorListener(CommandListener):
@@ -296,7 +327,10 @@ class MongoErrorListener(CommandListener):
 
     @staticmethod
     def _record(operation, details):
+        journal = error_journal()
+        if journal is None:
+            return
         code = details.get("code") if isinstance(details, dict) else None
-        error_journal().record("database", "MongoDB command failed", location=_caller_location(),
-                               operation=operation if re.fullmatch(r"[a-zA-Z_]+", operation) else None,
-                               database_code=code if type(code) is int else None)
+        _record_event(journal, "database", "MongoDB command failed", location=_caller_location(),
+                      operation=operation if re.fullmatch(r"[a-zA-Z_]+", operation) else None,
+                      database_code=code if type(code) is int else None)

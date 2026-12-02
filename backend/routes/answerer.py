@@ -1,4 +1,5 @@
 from flask import Blueprint, jsonify, request
+from utils.tenant import DEFAULT_TENANT_ID
 from datetime import datetime, timedelta
 from bson import ObjectId
 import base64
@@ -850,6 +851,7 @@ def get_test_for_taker(exam_id: str):
             "id": str(q.get("qid") or q.get("_id")),
             "type": q.get("type"),
             "question": q.get("question"),
+            **({"sourceFormatVersion": 2} if q.get("sourceFormatVersion") == 2 else {}),
             "context": q.get("context", ""),
             "contextType": q.get("contextType", ""),
             "groupId": q.get("groupId") or q.get("sharedContentId"),
@@ -929,6 +931,7 @@ def start_attempt():
                 return jsonify({
                     "attemptId": str(existing_series_att["_id"]),
                     "isResume": True,
+                    "updatedAt": to_jsonable(existing_series_att.get("updatedAt") or existing_series_att.get("startedAt")),
                     "answers": existing_series_att.get("answers", []),
                     "timeSpentSec": int(existing_series_att.get("timeSpentSec", 0)),
                 })
@@ -983,6 +986,7 @@ def start_attempt():
         return jsonify({
             "attemptId": str(existing["_id"]),
             "isResume": True,
+            "updatedAt": to_jsonable(existing.get("updatedAt") or existing.get("startedAt")),
             "answers": existing.get("answers", []),
             "timeSpentSec": int(existing.get("timeSpentSec", 0)),
             "currentQuestionIndex": int(existing.get("currentQuestionIndex", 0)),
@@ -1067,6 +1071,9 @@ def save_attempt(attempt_id: str = None):
     if not attempt:
         return jsonify({"error": "Active in-progress attempt not found"}), 404
 
+    if attempt.get("status") != "in_progress":
+        return jsonify({"error": "Attempt is no longer in progress"}), 409
+
     oid = attempt["_id"]
     update = {
         "answers": payload.get("answers") or [],
@@ -1081,12 +1088,10 @@ def save_attempt(attempt_id: str = None):
     if isinstance(payload.get("questionTimes"), dict):
         update["questionTimes"] = {str(key): max(0, int(value or 0)) for key, value in payload.get("questionTimes", {}).items()}
 
-    if is_series:
-        db.series_attempts.update_one({"_id": oid}, {"$set": update})
-    else:
-        res = db.attempts.update_one({"_id": oid}, {"$set": update})
-        if res.matched_count == 0:
-            db.series_attempts.update_one({"_id": oid}, {"$set": update})
+    collection = db.series_attempts if is_series else db.attempts
+    saved = collection.update_one({"_id": oid, "status": "in_progress"}, {"$set": update})
+    if saved.matched_count == 0:
+        return jsonify({"error": "Attempt is no longer in progress"}), 409
     return jsonify({"message": "Saved", "attemptId": str(oid)})
 
 
@@ -1107,7 +1112,7 @@ def upload_attempt_attachment():
     if not raw_files:
         return jsonify({"error": "No file uploaded"}), 400
 
-    upload_dir = os.path.join(os.getcwd(), "uploads", "answer_sheets")
+    upload_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "uploads", "answer_sheets")
     os.makedirs(upload_dir, exist_ok=True)
 
     question_id = request.form.get("questionId", "q")
@@ -1129,6 +1134,8 @@ def upload_attempt_attachment():
         safe_name = f"ans_{attempt_id}_{question_id}_{unique_token}.{ext}"
         target_path = os.path.join(upload_dir, safe_name)
         f.save(target_path)
+        from utils.media_access import register_upload
+        register_upload(target_path)
         file_size = os.path.getsize(target_path)
 
         mime_type = f.content_type or ("application/pdf" if ext == "pdf" else f"image/{ext}" if ext in ("jpg", "jpeg", "png", "webp") else "application/octet-stream")
@@ -1160,7 +1167,9 @@ def upload_attempt_attachment():
 @answerer_bp.route("/attempts/pause", methods=["POST"])
 def pause_attempt(attempt_id: str = None):
     """Explicitly checkpoint and pause candidate exam attempt."""
-    save_attempt(attempt_id)
+    saved = save_attempt(attempt_id)
+    if isinstance(saved, tuple) and saved[1] >= 400:
+        return saved
     return jsonify({
         "message": "Exam progress paused and saved securely.",
         "success": True,
@@ -1172,8 +1181,8 @@ def pause_attempt(attempt_id: str = None):
 @answerer_bp.route("/attempts/<attempt_id>/submit", methods=["POST"])
 def submit_attempt(attempt_id):
     payload = request.get_json(silent=True) or {}
-    answers = payload.get("answers", [])
-    time_spent = int(payload.get("timeSpentSec", 0))
+    if not isinstance(payload, dict):
+        return jsonify({"error": "A JSON object is required"}), 400
     user_id = str(payload.get("userId", "")).strip()
 
     db = get_db()
@@ -1201,15 +1210,21 @@ def submit_attempt(attempt_id):
     if not attempt:
         return jsonify({"error": "Attempt not found"}), 404
 
-    question_times = payload.get("questionTimes") if isinstance(payload.get("questionTimes"), dict) else (attempt.get("questionTimes") or {})
-
-    # If attempt is already submitted, return the stored result doc if available
-    if attempt.get("status") == "submitted":
-        existing_result = db.results.find_one({"$or": [{"attemptId": str(attempt["_id"])}, {"attemptId": str(attempt_id)}]})
-        if existing_result:
-            json_res = to_jsonable(existing_result)
-            return jsonify({"result": json_res, **json_res}), 200
-        return jsonify({"error": "Attempt already submitted"}), 409
+    from services.submission import freeze_submission, store_result, repair_submission, SubmissionClosed
+    existing_result = db.results.find_one({"attemptId": str(attempt["_id"])})
+    if existing_result:
+        repair_submission(db, attempt, existing_result, is_series)
+        json_res = to_jsonable(existing_result)
+        return jsonify({"result": json_res, **json_res}), 200
+    try:
+        attempt = freeze_submission(db.series_attempts if is_series else db.attempts, attempt, payload)
+    except (ValueError, TypeError):
+        return jsonify({"error": "Invalid answer or timing payload"}), 400
+    except SubmissionClosed as error:
+        return jsonify({"error": str(error)}), 409
+    answers = attempt.get("answers", [])
+    time_spent = attempt.get("timeSpentSec", 0)
+    question_times = dict(attempt.get("questionTimes") or {})
 
     try:
         exam_id = attempt.get("examId") or attempt.get("paperId")
@@ -1323,7 +1338,7 @@ def submit_attempt(attempt_id):
             "percentile": 0,
             "sectionWise": section_wise,
             "questionReview": question_review,
-            "submittedAt": now_utc,
+            "submittedAt": attempt.get("submittedAt", now_utc),
             "timeSpentSec": time_spent,
             "questionTimes": question_times,
             "isSeries": is_series,
@@ -1334,110 +1349,13 @@ def submit_attempt(attempt_id):
             result_doc["paperName"] = series_paper.get("paperName", "")
             result_doc["seriesName"] = series_doc.get("name", "") if series_doc else ""
 
-        # Store or update the completed test result in MongoDB results collection
-        db.results.update_one(
-            {"attemptId": str(attempt["_id"])},
-            {"$set": result_doc},
-            upsert=True
-        )
-
-        # Update attempt record and link with evaluation queue
-        if is_series:
-            resolved_series_id = (series_paper.get("seriesId") if series_paper else None) or attempt.get("seriesId")
-            resolved_paper_id = (series_paper.get("_id") if series_paper else None) or attempt.get("paperId")
-            series_att_update = {
-                "seriesId": resolved_series_id,
-                "paperId": resolved_paper_id,
-                "userId": str(attempt.get("userId", user_id)),
-                "tenantId": (series_doc.get("tenantId") if series_doc else None) or res_tenant_id,
-                "status": "submitted",
-                "questionTimes": question_times,
-                "timeSpentSec": time_spent,
-                "submittedAt": now_utc,
-                "scoredMarks": computed.get("scoredMarks", 0),
-                "totalMarks": computed.get("totalMarks", 0) or exam.get("totalMarks", 100),
-                "score": computed.get("scoredMarks", 0),
-                "maxMarks": computed.get("totalMarks", 0) or exam.get("totalMarks", 100),
-                "percentage": computed.get("percentage", 0),
-                "passed": computed.get("passed", False),
-                "questionReview": question_review,
-                "sectionWise": section_wise,
-                "answers": answers,
-                "paperType": series_paper.get("paperType", "mcq") if series_paper else attempt.get("paperType", "mcq"),
-                "seriesName": series_doc.get("name", "") if series_doc else attempt.get("seriesName", ""),
-                "paperName": series_paper.get("paperName", "") if series_paper else attempt.get("paperName", ""),
-            }
-            # Upsert into series_attempts by attempt _id or by seriesId+paperId+userId
-            res_up = db.series_attempts.update_one(
-                {"_id": attempt["_id"]},
-                {"$set": series_att_update},
-                upsert=True
-            )
-            if resolved_series_id and resolved_paper_id:
-                db.series_attempts.update_one(
-                    {"seriesId": resolved_series_id, "paperId": resolved_paper_id, "userId": str(attempt.get("userId", user_id))},
-                    {"$set": series_att_update},
-                    upsert=True
-                )
-            # Upsert into series_evaluations collection for Admin Review workflow
-            db.series_evaluations.update_one(
-                {"attemptId": attempt["_id"]},
-                {"$set": {
-                    "attemptId": attempt["_id"],
-                    "seriesId": attempt.get("seriesId") or (series_paper.get("seriesId") if series_paper else None),
-                    "paperId": attempt.get("paperId") or (series_paper.get("_id") if series_paper else None),
-                    "userId": str(attempt.get("userId", user_id)),
-                    "score": computed.get("scoredMarks", 0),
-                    "maxMarks": computed.get("totalMarks", 0) or exam.get("totalMarks", 100),
-                    "percentage": computed.get("percentage", 0),
-                    "feedback": "",
-                    "evaluatedBy": "auto_scoring",
-                    "evaluatedAt": now_utc,
-                    "published": False,
-                    "tenantId": res_tenant_id,
-                }},
-                upsert=True
-            )
-        else:
-            db.attempts.update_one(
-                {"_id": attempt["_id"]},
-                {"$set": {"status": "submitted", "questionTimes": question_times, "timeSpentSec": time_spent, "submittedAt": now_utc}}
-            )
-
-        # Audit log the exam submission
-        audit_log(
-            "EXAM_SUBMITTED",
-            user_id=str(result_doc.get("userId", user_id)),
-            details={
-                "attemptId": str(attempt["_id"]),
-                "examId": str(exam["_id"]),
-                "percentage": computed.get("percentage", 0),
-                "passed": computed.get("passed", False),
-                "isSeries": is_series,
-            },
-        )
-
-        response_data = {
-            "attemptId": str(result_doc["attemptId"]),
-            "examId": str(result_doc["examId"]),
-            "userId": str(result_doc["userId"]),
-            "totalMarks": result_doc["totalMarks"],
-            "scoredMarks": result_doc["scoredMarks"],
-            "percentage": result_doc["percentage"],
-            "passed": result_doc["passed"],
-            "percentile": result_doc["percentile"],
-            "sectionWise": result_doc["sectionWise"],
-            "questionReview": question_review,
-            "timeSpentSec": time_spent,
-            "submittedAt": result_doc["submittedAt"].isoformat() + "Z",
-            "isSeries": is_series,
-        }
-
-        return jsonify({"result": response_data, **response_data})
-    except Exception as ex:
-        import traceback
-        print("[SUBMIT_ATTEMPT_ERROR]", traceback.format_exc())
-        return jsonify({"error": f"Failed to calculate exam result: {str(ex)}"}), 500
+        result_doc = store_result(db, attempt, result_doc)
+        repair_submission(db, attempt, result_doc, is_series)
+        # Every racing/recovery caller returns the immutable winning scorecard.
+        json_res = to_jsonable(result_doc)
+        return jsonify({"result": json_res, **json_res})
+    except Exception:
+        return jsonify({"error": "Failed to calculate exam result"}), 500
 
 
 @answerer_bp.route("/attempts/submit", methods=["POST"])
@@ -1476,55 +1394,11 @@ def submit_attempt_generic():
             "userId": user_id,
         }, sort=[("startedAt", -1)])
 
-    if not attempt or attempt.get("status") == "submitted":
-        now = datetime.utcnow()
-        exam_val = ObjectId(exam_id_str) if ObjectId.is_valid(exam_id_str) else exam_id_str
-        is_sp = db.series_papers.find_one({"_id": exam_val}) if ObjectId.is_valid(exam_id_str) else None
-        if not is_sp:
-            is_sp = db.series_papers.find_one({"_id": exam_id_str})
-
-        if is_sp:
-            s_doc = db.test_series.find_one({"_id": is_sp.get("seriesId")})
-            att_doc = {
-                "seriesId": is_sp.get("seriesId"),
-                "paperId": is_sp["_id"],
-                "seriesName": s_doc.get("name", "") if s_doc else "",
-                "paperName": is_sp.get("paperName", ""),
-                "paperType": is_sp.get("paperType", "mcq"),
-                "userId": user_id,
-                "tenantId": is_sp.get("tenantId", DEFAULT_TENANT_ID),
-                "status": "in_progress",
-                "answers": payload.get("answers", []),
-                "startedAt": now,
-                "updatedAt": now,
-                "submittedAt": None,
-                "timeSpentSec": int(payload.get("timeSpentSec", 0)),
-                "currentQuestionIndex": 0,
-                "currentSection": "",
-                "questionTimes": payload.get("questionTimes") or {},
-            }
-            res = db.series_attempts.insert_one(att_doc)
-            attempt_id = str(res.inserted_id)
-        else:
-            attempt_doc = {
-                "examId": exam_val,
-                "userId": user_id,
-                "status": "in_progress",
-                "answers": payload.get("answers", []),
-                "startedAt": now,
-                "updatedAt": now,
-                "submittedAt": None,
-                "timeSpentSec": int(payload.get("timeSpentSec", 0)),
-                "currentQuestionIndex": 0,
-                "currentSection": "",
-                "questionTimes": payload.get("questionTimes") or {},
-            }
-            res = db.attempts.insert_one(attempt_doc)
-            attempt_id = str(res.inserted_id)
-    else:
-        attempt_id = str(attempt["_id"])
-
-    return submit_attempt(attempt_id)
+    if not attempt:
+        return jsonify({"error": "Start an authorized attempt before submitting"}), 409
+    # Repeated generic submissions must reuse the actual attempt/result instead
+    # of silently creating another attempt that bypasses assignment/start rules.
+    return submit_attempt(str(attempt["_id"]))
 
 
 @answerer_bp.get("/results/<attempt_id>")

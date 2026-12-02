@@ -10,37 +10,68 @@ Audit Logs management endpoints:
 
 import io
 import csv
-from datetime import datetime
-from flask import Blueprint, jsonify, request, send_file
+import re
+from datetime import date, datetime, time, timedelta, timezone
+from flask import Blueprint, g, jsonify, request, send_file
 from config.db import get_db
+from utils.error_diagnostics import IST
 from utils.json import to_jsonable
+from utils.tenant import PLATFORM_TENANT_IDS
 
 admin_audit_bp = Blueprint("admin_audit", __name__)
+AUDIT_TIMESTAMP = {"$ifNull": [
+    {"$convert": {"input": field, "to": "date", "onError": None, "onNull": None}}
+    for field in ("$timestamp", "$createdAt")
+]}
+SECURITY_ACTIONS = "BLOCK|SECURITY|VIOLATION|SCREEN|RECORDING|PRINT|TAB|COPY|SHARE"
 
 
-@admin_audit_bp.get("")
-@admin_audit_bp.get("/")
-def get_audit_logs():
-    """
-    Fetch paginated and filtered audit logs.
-    Query parameters:
-    - search (matches userId, ip, action)
-    - severity (info, warning, critical)
-    - category (all, auth, security, exam, admin)
-    - startDate (YYYY-MM-DD)
-    - endDate (YYYY-MM-DD)
-    - page, limit
-    """
-    db = get_db()
+def timestamp_in_ist(value):
+    if not isinstance(value, datetime):
+        return None
+    return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).astimezone(IST)
 
+
+def audit_date_range(start, stop):
+    comparisons = [{"$ne": [AUDIT_TIMESTAMP, None]}]
+    if start:
+        comparisons.append({"$gte": [AUDIT_TIMESTAMP, datetime.combine(start, time.min, IST)]})
+    if stop:
+        comparisons.append({"$lt": [AUDIT_TIMESTAMP, datetime.combine(stop, time.min, IST)]})
+    return {"$expr": {"$and": comparisons}}
+
+
+def recent_audit_logs(collection, query, limit, skip=0):
+    return collection.aggregate([
+        {"$match": query},
+        {"$addFields": {"_sortTimestamp": AUDIT_TIMESTAMP}},
+        {"$sort": {"_sortTimestamp": -1, "_id": -1}},
+        {"$skip": skip},
+        {"$limit": limit},
+    ])
+
+
+@admin_audit_bp.after_request
+def prevent_audit_response_caching(response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@admin_audit_bp.before_request
+def require_tenant_audit_access():
+    if (g.get("current_user") or {}).get("role") not in {"admin", "super_admin"}:
+        return jsonify({"error": "Administrator permission required"}), 403
+    tenant = g.get("tenant_id")
+    if not tenant or tenant in PLATFORM_TENANT_IDS:
+        return jsonify({"error": "Select an organization to view its audit logs"}), 403
+
+
+def audit_query():
     search = (request.args.get("search") or "").strip()
     severity = (request.args.get("severity") or "all").strip().lower()
     category = (request.args.get("category") or "all").strip().lower()
     start_date = (request.args.get("startDate") or "").strip()
     end_date = (request.args.get("endDate") or "").strip()
-    page = max(1, int(request.args.get("page", 1)))
-    limit = min(200, max(10, int(request.args.get("limit", 50))))
-
     query = {}
 
     if severity != "all":
@@ -49,79 +80,73 @@ def get_audit_logs():
     if category == "auth":
         query["action"] = {"$regex": "LOGIN|LOGOUT|SESSION|PASSWORD"}
     elif category == "security":
-        query["action"] = {"$regex": "BLOCKED|SECURITY|PRINT|SCREEN|TAB|COPY"}
+        query["action"] = {"$regex": SECURITY_ACTIONS}
     elif category == "exam":
         query["action"] = {"$regex": "EXAM|ATTEMPT|SUBMIT"}
     elif category == "admin":
         query["action"] = {"$regex": "ADMIN|USER_CREATED|TEST_CREATED"}
 
     if search:
+        pattern = re.escape(search[:200])
         query["$or"] = [
-            {"userId": {"$regex": search, "$options": "i"}},
-            {"action": {"$regex": search, "$options": "i"}},
-            {"ip": {"$regex": search, "$options": "i"}},
+            {"userId": {"$regex": pattern, "$options": "i"}},
+            {"action": {"$regex": pattern, "$options": "i"}},
+            {"ip": {"$regex": pattern, "$options": "i"}},
         ]
 
     if start_date or end_date:
         try:
-            dt_start = datetime.fromisoformat(start_date) if start_date else None
-            dt_end_raw = datetime.fromisoformat(end_date) if end_date else None
-            dt_end = datetime(dt_end_raw.year, dt_end_raw.month, dt_end_raw.day, 23, 59, 59) if dt_end_raw else None
+            start = date.fromisoformat(start_date) if start_date else None
+            end = date.fromisoformat(end_date) if end_date else None
+            query.update(audit_date_range(start, end + timedelta(days=1) if end else None))
+        except (ValueError, OverflowError) as error:
+            raise ValueError("Enter a valid date in YYYY-MM-DD format") from error
+        if start and end and start > end:
+            raise ValueError("The start date must be on or before the end date")
+    return query
 
-            date_subqueries = []
-            
-            dt_cond = {}
-            if dt_start:
-                dt_cond["$gte"] = dt_start
-            if dt_end:
-                dt_cond["$lte"] = dt_end
-            if dt_cond:
-                date_subqueries.append({"timestamp": dt_cond})
 
-            str_cond = {}
-            if start_date:
-                str_cond["$gte"] = start_date + "T00:00:00"
-            if end_date:
-                str_cond["$lte"] = end_date + "T23:59:59"
-            if str_cond:
-                date_subqueries.append({"timestamp": str_cond})
-
-            if len(date_subqueries) == 1:
-                query.update(date_subqueries[0])
-            elif len(date_subqueries) > 1:
-                if "$or" in query:
-                    query["$and"] = [{"$or": query.pop("$or")}, {"$or": date_subqueries}]
-                else:
-                    query["$or"] = date_subqueries
-        except Exception:
-            pass
+@admin_audit_bp.get("")
+@admin_audit_bp.get("/")
+def get_audit_logs():
+    try:
+        query = audit_query()
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    db = get_db()
+    page = max(1, request.args.get("page", 1, type=int))
+    limit = min(200, max(10, request.args.get("limit", 50, type=int)))
 
     total = db.audit_logs.count_documents(query)
+    total_pages = (total + limit - 1) // limit
+    page = min(page, max(1, total_pages))
 
-    logs_cursor = db.audit_logs.find(query).sort("timestamp", -1).skip((page - 1) * limit).limit(limit)
+    logs_cursor = recent_audit_logs(db.audit_logs, query, limit, (page - 1) * limit)
     
     logs = []
     for doc in logs_cursor:
+        timestamp = timestamp_in_ist(doc.get("_sortTimestamp"))
         logs.append({
             "id": str(doc["_id"]),
             "action": doc.get("action", "UNKNOWN"),
             "userId": doc.get("userId", "system"),
+            "tenantId": doc.get("tenantId", ""),
             "severity": doc.get("severity", "info"),
             "ip": doc.get("ip", "Unknown"),
             "userAgent": doc.get("userAgent", ""),
             "details": doc.get("details", {}),
-            "timestamp": doc.get("timestamp").isoformat() if isinstance(doc.get("timestamp"), datetime) else str(doc.get("timestamp")),
+            "timestamp": timestamp.isoformat() if timestamp else "",
         })
 
     # Aggregated Stats
-    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    today = datetime.now(IST).date()
     total_logs = db.audit_logs.count_documents({})
     logins_today = db.audit_logs.count_documents({
         "action": {"$in": ["LOGIN_SUCCESS", "FRONTEND_LOGIN_SUCCESS"]},
-        "timestamp": {"$gte": today_start}
+        **audit_date_range(today, today + timedelta(days=1)),
     })
     security_alerts = db.audit_logs.count_documents({
-        "action": {"$regex": "BLOCKED|SECURITY|PRINT|SHARE"}
+        "action": {"$regex": SECURITY_ACTIONS}
     })
     critical_events = db.audit_logs.count_documents({"severity": "critical"})
 
@@ -131,7 +156,7 @@ def get_audit_logs():
             "page": page,
             "limit": limit,
             "total": total,
-            "totalPages": (total + limit - 1) // limit if limit else 1,
+            "totalPages": total_pages,
         },
         "stats": {
             "totalLogs": total_logs,
@@ -147,17 +172,21 @@ def export_audit_logs():
     """
     Export filtered audit logs as a downloadable CSV file.
     """
+    try:
+        query = audit_query()
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
     db = get_db()
-    logs_cursor = db.audit_logs.find({}).sort("timestamp", -1).limit(5000)
+    logs_cursor = recent_audit_logs(db.audit_logs, query, 5000)
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Timestamp (UTC)", "Event / Action", "User ID", "Severity", "IP Address", "User Agent", "Details Context"])
+    writer.writerow(["Timestamp (IST)", "Event / Action", "User ID", "Severity", "IP Address", "User Agent", "Details Context"])
 
     for doc in logs_cursor:
-        ts = doc.get("timestamp").strftime("%Y-%m-%d %H:%M:%S") if isinstance(doc.get("timestamp"), datetime) else str(doc.get("timestamp"))
+        timestamp = timestamp_in_ist(doc.get("_sortTimestamp"))
         writer.writerow([
-            ts,
+            timestamp.isoformat(sep=" ", timespec="seconds") if timestamp else "",
             doc.get("action", ""),
             doc.get("userId", ""),
             doc.get("severity", "info").upper(),
@@ -168,7 +197,7 @@ def export_audit_logs():
 
     output.seek(0)
     mem_file = io.BytesIO(output.getvalue().encode("utf-8-sig"))
-    filename = f"Shine_Exam_Audit_Logs_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.csv"
+    filename = f"Shine_Exam_Audit_Logs_{datetime.now(IST).strftime('%Y%m%d_%H%M%S')}.csv"
 
     return send_file(
         mem_file,

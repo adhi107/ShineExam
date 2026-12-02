@@ -1,13 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
-import Login, { UserRole } from './components/Login';
+import Login from './components/Login';
 import AdminDashboard from './components/AdminDashboard';
 import AnswererDashboard from './components/AnswererDashboard';
 import SuperAdminDashboard from './components/SuperAdminDashboard';
 import { useSecurityContext } from './security';
+import type { AuthenticatedProfile } from './security/SecurityContext';
 import { useInactivityLogout } from './hooks/useInactivityLogout';
 import { TenantProvider, useTenant } from './context/TenantContext';
-import { buildUrl, apiGet } from './services/api';
+import { apiGet, apiPost, clearApiCache } from './services/api';
 import './App.css';
 import './CardMotion.css';
 
@@ -79,18 +80,61 @@ function AccountSuspendedPage({ onLogout }: { onLogout: () => void }) {
 }
 
 function MainAppRoutes() {
-  const [currentRole, setCurrentRole] = useState<UserRole | null>(() => {
-    return sessionStorage.getItem('role') as UserRole | null;
-  });
-  const [currentUser, setCurrentUser] = useState<string>(() => {
-    return sessionStorage.getItem('userId') || '';
-  });
   const [isSuspended, setIsSuspended] = useState<boolean>(() => {
     return sessionStorage.getItem('account_permanently_blocked') === 'true';
   });
   const navigate = useNavigate();
-  const { initSession, clearSession } = useSecurityContext();
+  const { initSession, clearSession, profile } = useSecurityContext();
+  const currentRole = profile?.role;
+  const currentUser = profile?.userId || '';
   const { loadTenantBranding } = useTenant();
+  const [restoringSession, setRestoringSession] = useState(true);
+
+  useEffect(() => {
+    if (localStorage.getItem('shine_signed_out') === 'true') {
+      clearSession();
+      setRestoringSession(false);
+      return;
+    }
+    let cancelled = false;
+    apiGet<{ user: AuthenticatedProfile }>('/auth/session', { bypassCache: true })
+      .then(async ({ user }) => {
+        if (cancelled) return;
+        sessionStorage.removeItem('account_permanently_blocked');
+        setIsSuspended(false);
+        sessionStorage.setItem('userId', user.userId);
+        sessionStorage.setItem('role', user.role);
+        sessionStorage.setItem('tenantId', user.tenantId);
+        if (user.role !== 'super_admin' || !sessionStorage.getItem('activeTenantId')) {
+          sessionStorage.setItem('activeTenantId', user.tenantId);
+        }
+        sessionStorage.setItem('securitySessionId', user.sessionId);
+        initSession(user);
+        await loadTenantBranding(user.role === 'super_admin' ? undefined : user.tenantId);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        clearSession();
+        clearApiCache();
+        sessionStorage.removeItem('userId');
+        sessionStorage.removeItem('role');
+      })
+      .finally(() => { if (!cancelled) setRestoringSession(false); });
+    return () => { cancelled = true; };
+  }, [loadTenantBranding, initSession, clearSession]);
+
+  useEffect(() => {
+    if (!profile || profile.role === 'super_admin') return;
+    const refreshModules = () => {
+      if (!document.hidden) void loadTenantBranding(profile.tenantId);
+    };
+    const timer = window.setInterval(refreshModules, 30_000);
+    document.addEventListener('visibilitychange', refreshModules);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshModules);
+    };
+  }, [loadTenantBranding, profile]);
 
   // Restore session and verify candidate account status on load/refresh.
   useEffect(() => {
@@ -100,11 +144,8 @@ function MainAppRoutes() {
       return;
     }
 
-    const savedRole = sessionStorage.getItem('role') as UserRole | null;
-    const savedUser = sessionStorage.getItem('userId');
-
-    if (savedRole === 'answerer' && savedUser) {
-      apiGet<{ tests?: any[] }>(`/answerer/tests?userId=${encodeURIComponent(savedUser)}`)
+    if (currentRole === 'answerer' && currentUser) {
+      apiGet<{ tests?: any[] }>(`/answerer/tests?userId=${encodeURIComponent(currentUser)}`)
         .catch((err: any) => {
           if (err?.message && (err.message.includes('suspended') || err.message.includes('blocked'))) {
             sessionStorage.setItem('account_permanently_blocked', 'true');
@@ -112,9 +153,11 @@ function MainAppRoutes() {
           }
         });
     }
-  }, []);
+  }, [currentRole, currentUser]);
 
-  const handleLogin = async (role: UserRole, userId: string, sessionId?: string) => {
+  const handleLogin = (user: AuthenticatedProfile) => {
+    const { role, userId, sessionId } = user;
+    localStorage.removeItem('shine_signed_out');
     sessionStorage.removeItem('account_permanently_blocked');
     setIsSuspended(false);
     sessionStorage.setItem('role', role);
@@ -122,9 +165,7 @@ function MainAppRoutes() {
     if (sessionId) {
       sessionStorage.setItem('securitySessionId', sessionId);
     }
-    setCurrentRole(role);
-    setCurrentUser(userId);
-    await initSession(userId);
+    initSession(user);
 
     if (role === 'super_admin') {
       navigate('/super-admin');
@@ -135,16 +176,29 @@ function MainAppRoutes() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
+    localStorage.setItem('shine_signed_out', 'true');
+    void apiPost('/auth/logout', {}).catch(console.error);
+    clearApiCache();
     clearSession();
     sessionStorage.clear();
     setIsSuspended(false);
-    setCurrentRole(null);
-    setCurrentUser('');
     navigate('/login');
-  };
+  }, [clearSession, navigate]);
+
+  useEffect(() => {
+    if (!profile?.expiresAt) return;
+    const expires = Date.parse(profile.expiresAt);
+    if (!Number.isFinite(expires)) return;
+    const timer = window.setTimeout(() => {
+      handleLogout();
+      sessionStorage.setItem('shine_session_expired', 'true');
+    }, Math.max(0, expires - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [profile?.expiresAt, handleLogout]);
 
   const handleEnterTenantAdmin = (tenantId: string) => {
+    clearApiCache();
     sessionStorage.setItem("activeTenantId", tenantId);
     navigate('/admin');
   };
@@ -153,6 +207,8 @@ function MainAppRoutes() {
 
   // Global inactivity auto-logout tracker
   useInactivityLogout({ onLogout: handleLogout, isLoggedIn });
+
+  if (restoringSession) return <div role="status" style={{ padding: 24 }}>Loading examination portal…</div>;
 
   if (isSuspended) {
     return <AccountSuspendedPage onLogout={handleLogout} />;
@@ -188,6 +244,8 @@ function MainAppRoutes() {
         element={
           isLoggedIn && currentRole === 'super_admin'
             ? <SuperAdminDashboard onLogout={handleLogout} onEnterTenantAdmin={handleEnterTenantAdmin} />
+            : isLoggedIn
+            ? <Navigate to={getDefaultRoute()} replace />
             : <Login onLogin={handleLogin} defaultRole="super_admin" />
         }
       />

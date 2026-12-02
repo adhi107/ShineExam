@@ -33,6 +33,7 @@ mobile/.env.*
 !mobile/.env.example
 mobile/portal-android/portal.properties
 mobile/portal-android/portal.development.properties
+mobile/portal-android/keystore.properties
 deploy/staging/.env
 mobile/portal-android/app/src/debug/res/raw/local_dev_ca.pem
 mobile/portal-android/app/src/debug/res/xml/network_security_config.xml
@@ -49,16 +50,11 @@ uploads/
 *.mkv
 *.zip
 
-# Local auth/session/tenant-DB/media-access & local-dev files (not for current production server)
-backend/utils/authentication.py
-backend/utils/media_access.py
-backend/utils/tenant_database.py
-backend/services/submission.py
+# Local development scripts and fixtures
 backend/scripts/configure_local_auth.py
 backend/scripts/inventory_mobile.py
 backend/scripts/local_mobile_dev.py
 backend/scripts/smoke_local_mobile.py
-backend/tests/integration/
 backend/tests/test_app.py
 backend/tests/test_candidate_cache.py
 backend/tests/test_local_auth_configuration.py

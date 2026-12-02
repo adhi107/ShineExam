@@ -1,21 +1,3 @@
-/**
- * DynamicWatermark
- * ────────────────
- * Renders a continuously updating, semi-transparent canvas watermark over
- * sensitive content. Contains the logged-in user ID, session ID (truncated),
- * current timestamp, and the TENANT'S OWN organisation name (never a hardcoded brand).
- *
- * Design principles:
- *  - Canvas-based: cannot be hidden by toggling a single DOM element's visibility
- *  - Redraws every 8-15 seconds with a new timestamp and random position offset
- *  - pointer-events: none so it doesn't interfere with candidate interaction
- *  - Supports customizable bold colors, opacity, and custom text stamps
- *  - Multi-tenant: listens to sessionStorage 'storage' events for live tenant changes
- *  - Mobile-optimized: smaller tile width (240px) on narrow viewports
- *  - Admin-controlled: fetches /public/security/config every 30s to respect
- *    the admin's watermarkEnabled and watermarkModules settings in real-time
- */
-
 import React, { useRef, useEffect, useCallback, useState } from 'react';
 import { useSecurityContext } from './SecurityContext';
 import { buildUrl } from '../services/api';
@@ -26,9 +8,9 @@ export type WatermarkModuleType = 'exam' | 'results' | 'documents' | 'classes' |
 export interface DynamicWatermarkProps {
   /** Which module this watermark is in — used to check admin module-wise controls */
   module?: WatermarkModuleType;
-  /** Override userId from context if needed */
+  /** Legacy display hint. Authenticated identity is read from context. */
   userId?: string;
-  /** Override orgName from context if needed */
+  /** Legacy display hint. Tenant branding is read from context. */
   orgName?: string;
   /** Custom headline or watermark text (e.g. "CONFIDENTIAL SOLUTION REPORT") */
   customText?: string;
@@ -46,6 +28,8 @@ export interface DynamicWatermarkProps {
   includeSession?: boolean;
   /** Redraw interval in milliseconds; default 8000 (8s) */
   intervalMs?: number;
+  /** Fit the watermark to a positioned PDF or video viewer. */
+  contained?: boolean;
 }
 
 interface PublicSecurityConfig {
@@ -58,68 +42,10 @@ interface PublicSecurityConfig {
   solutionReportWatermarkOpacity?: number;
 }
 
-/** Resolve tenant org name from all available sources */
-function resolveTenantOrgName(ctxOrgName?: string): { orgName: string; color: string } {
-  let orgName = '';
-  let color = '';
-
-  if (typeof sessionStorage !== 'undefined') {
-    try {
-      const storedTenant = sessionStorage.getItem('tenant_info');
-      if (storedTenant) {
-        const parsed = JSON.parse(storedTenant);
-        if (parsed.brandTitle || parsed.name) {
-          orgName = parsed.brandTitle || parsed.name;
-        }
-        if (parsed.watermarkColor) {
-          color = parsed.watermarkColor;
-        }
-        if (parsed.primaryColor && !color) {
-          color = parsed.primaryColor;
-        }
-      }
-      if (!orgName) {
-        orgName =
-          sessionStorage.getItem('tenantBrandTitle') ||
-          sessionStorage.getItem('tenantName') ||
-          sessionStorage.getItem('orgName') ||
-          '';
-      }
-      if (!color) {
-        color = sessionStorage.getItem('tenantWatermarkColor') || '';
-      }
-    } catch {
-      // sessionStorage may be unavailable in some contexts
-    }
-  }
-
-  if (!orgName && typeof localStorage !== 'undefined') {
-    try {
-      const storedTenant = localStorage.getItem('tenant_info');
-      if (storedTenant) {
-        const parsed = JSON.parse(storedTenant);
-        orgName = parsed.brandTitle || parsed.name || '';
-      }
-      if (!orgName) {
-        orgName =
-          localStorage.getItem('tenantBrandTitle') ||
-          localStorage.getItem('tenantName') ||
-          localStorage.getItem('orgName') ||
-          '';
-      }
-    } catch {}
-  }
-
-  if (!orgName && ctxOrgName) {
-    orgName = ctxOrgName;
-  }
-
-  return { orgName, color };
-}
-
 function drawWatermark(
   canvas: HTMLCanvasElement,
   userId: string,
+  name: string,
   sessionId: string,
   orgName: string,
   customText: string,
@@ -162,14 +88,12 @@ function drawWatermark(
 
   if (headline) {
     lines.push(headline.toUpperCase());
-  } else if (orgName) {
-    lines.push(orgName.toUpperCase());
-  } else {
-    lines.push('CONFIDENTIAL');
   }
+  if (orgName && headline.toLowerCase() !== orgName.toLowerCase()) lines.push(orgName.toUpperCase());
 
   if (includeCandidate && userId) {
-    lines.push(`CANDIDATE: ${userId}`);
+    if (name) lines.push(`Student: ${name}`);
+    lines.push(`Student ID: ${userId}`);
   }
 
   if (includeTimestamp) {
@@ -267,22 +191,18 @@ async function fetchSecurityConfig(): Promise<PublicSecurityConfig> {
 
 const DynamicWatermark: React.FC<DynamicWatermarkProps> = ({
   module = 'general',
-  userId: userIdProp,
-  orgName: orgNameProp,
   customText = '',
   color: colorProp,
   isBold = true,
   opacity = 0.18,
   includeCandidate = true,
   includeTimestamp = true,
-  includeSession = true,
+  includeSession = false,
   intervalMs = 8_000,
+  contained = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { userId: ctxUserId, sessionId: ctxSessionId, orgName: ctxOrgName } = useSecurityContext();
-
-  // Tenant org state — refreshed on storage events for multi-tenant accuracy
-  const [tenantInfo, setTenantInfo] = useState(() => resolveTenantOrgName(ctxOrgName));
+  const { profile, orgName: resolvedOrgName } = useSecurityContext();
 
   // Admin-controlled visibility: null = pending first check, true/false = known state
   const [isWatermarkActive, setIsWatermarkActive] = useState<boolean | null>(null);
@@ -327,41 +247,18 @@ const DynamicWatermark: React.FC<DynamicWatermarkProps> = ({
     };
   }, [module]);
 
-  // Listen to sessionStorage changes from other parts of the app (e.g., tenant switch)
-  useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (
-        e.key === 'tenant_info' ||
-        e.key === 'tenantName' ||
-        e.key === 'tenantBrandTitle' ||
-        e.key === 'orgName' ||
-        e.key === 'tenantWatermarkColor'
-      ) {
-        setTenantInfo(resolveTenantOrgName(ctxOrgName));
-      }
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, [ctxOrgName]);
-
-  // Re-resolve when context org name changes
-  useEffect(() => {
-    setTenantInfo(resolveTenantOrgName(ctxOrgName));
-  }, [ctxOrgName]);
-
-  const resolvedOrgName = orgNameProp || tenantInfo.orgName;
-  // Color priority: explicit prop > tenant primary color > tenant watermark color > default dark
-  const resolvedColor = colorProp || tenantInfo.color || '#1a1a2e';
-
-  const userId = userIdProp || ctxUserId || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('userId') || '' : '') || 'Candidate';
-  const sessionId = ctxSessionId || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('securitySessionId') || '' : '');
+  const resolvedColor = colorProp || profile?.tenant?.watermarkColor || profile?.tenant?.primaryColor || '#1a1a2e';
+  const userId = profile?.userId || '';
+  const studentName = profile?.name || '';
+  const sessionId = profile?.sessionId || '';
+  const authorized = profile?.role === 'answerer' && profile.watermarkEnabled !== false;
 
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     // Still pending first config check — keep canvas hidden
     if (isWatermarkActive === null) return;
-    if (!isWatermarkActive) {
+    if (!isWatermarkActive || !authorized) {
       // Immediately clear canvas when watermark is disabled by admin
       const ctx = canvas.getContext('2d');
       if (ctx) {
@@ -374,6 +271,7 @@ const DynamicWatermark: React.FC<DynamicWatermarkProps> = ({
     drawWatermark(
       canvas,
       userId,
+      studentName,
       sessionId,
       resolvedOrgName,
       customText,
@@ -384,7 +282,7 @@ const DynamicWatermark: React.FC<DynamicWatermarkProps> = ({
       includeTimestamp,
       includeSession
     );
-  }, [userId, sessionId, resolvedOrgName, customText, resolvedColor, opacity, isBold, includeCandidate, includeTimestamp, includeSession, isWatermarkActive]);
+  }, [userId, studentName, sessionId, authorized, resolvedOrgName, customText, resolvedColor, opacity, isBold, includeCandidate, includeTimestamp, includeSession, isWatermarkActive]);
 
   // Initial draw and redraw on resize
   useEffect(() => {
@@ -411,10 +309,10 @@ const DynamicWatermark: React.FC<DynamicWatermarkProps> = ({
   return (
     <canvas
       ref={canvasRef}
-      className="shine-watermark-canvas"
+      className={`shine-watermark-canvas${contained ? ' shine-watermark-canvas--contained' : ''}`}
       aria-hidden="true"
       role="presentation"
-      style={isWatermarkActive === false ? { display: 'none' } : undefined}
+      style={!authorized || isWatermarkActive === false ? { display: 'none' } : undefined}
     />
   );
 };

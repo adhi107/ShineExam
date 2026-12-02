@@ -1,6 +1,6 @@
-import { examDraftStorage, installSessionTransport, transferDocument, openAndroidDocument, privacyPolicyUrl } from './android';
+import { documentContext, examDraftStorage, installSessionTransport, setDocumentIdentity, transferDocument, openAndroidDocument, privacyPolicyUrl } from './android';
 
-afterEach(() => { delete window.ShineAndroid; delete window.SHINE_ANDROID; sessionStorage.clear(); jest.restoreAllMocks(); });
+afterEach(() => { delete window.ShineAndroid; delete window.SHINE_ANDROID; setDocumentIdentity(null); sessionStorage.clear(); jest.restoreAllMocks(); });
 
 test('session cookies accompany the configured API including raw upload requests, never external requests', async () => {
   const fetchMock = jest.fn().mockResolvedValue({ ok: true });
@@ -51,8 +51,7 @@ function documentBridge() {
 
 test('large exports use bounded chunks and include tenant branding without credentials', async () => {
   const bridge = documentBridge(); window.ShineAndroid = bridge;
-  sessionStorage.setItem('tenant_info', JSON.stringify({ brandTitle: 'Synthetic Academy' }));
-  sessionStorage.setItem('tenantId', 'A'); sessionStorage.setItem('userId', 'alice');
+  setDocumentIdentity({ organization: 'Synthetic Academy', name: 'Synthetic Student', userId: 'alice', expiresAt: '' });
   const bytes = new Uint8Array(600000); bytes.fill(65);
   await transferDocument(new Blob([bytes], { type: 'application/pdf' }), 'sheet.pdf', true);
   expect(bridge.beginTransfer.mock.calls[0]).toEqual(['sheet.pdf', 'application/pdf', true, expect.stringContaining('Synthetic Academy')]);
@@ -60,6 +59,16 @@ test('large exports use bounded chunks and include tenant branding without crede
   expect(bridge.appendTransfer.mock.calls.every(([, encoded]) => encoded.length <= 262144)).toBe(true);
   expect(bridge.finishTransfer).toHaveBeenCalledWith('transfer');
   expect(bridge.cancelTransfer).not.toHaveBeenCalled();
+});
+
+test('document previews ignore browser storage identity and clear verified identity on logout', () => {
+  sessionStorage.setItem('tenant_info', JSON.stringify({ brandTitle: 'Forged tenant' }));
+  sessionStorage.setItem('userId', 'forged-student');
+  expect(documentContext()).toBe('{}');
+  setDocumentIdentity({ organization: 'Verified tenant', name: 'Verified student', userId: 'student', expiresAt: '' });
+  expect(JSON.parse(documentContext())).toMatchObject({ organization: 'Verified tenant', userId: 'student' });
+  setDocumentIdentity(null);
+  expect(documentContext()).toBe('{}');
 });
 
 test('failed chunks cancel the private transfer and never finalize a partial PDF', async () => {

@@ -349,15 +349,14 @@ def list_articles():
 
     # Role-aware status check: non-admin students should ONLY see published articles
     user_role = (request.headers.get("X-User-Role") or "").lower().strip()
-    is_admin = user_role in ("admin", "super_admin") or "/admin/" in request.path
+    is_admin = user_role in ("admin", "super_admin")
 
     if category and category.lower() != "all":
         and_conditions.append({"category": {"$regex": f"^{re.escape(category)}$", "$options": "i"}})
-    if status:
-        and_conditions.append({"status": status})
-    elif not is_admin:
-        # Default to published for candidates
+    if not is_admin:
         and_conditions.append({"status": "published"})
+    elif status:
+        and_conditions.append({"status": status})
 
     if exam:
         and_conditions.append({"applicableExams": exam})
@@ -452,6 +451,8 @@ def upload_ca_attachment():
     unique_name = f"{uuid.uuid4().hex}_{filename}"
     save_path = UPLOAD_ATTACHMENTS_DIR / unique_name
     file.save(save_path)
+    from utils.media_access import register_upload
+    register_upload(save_path)
     file_size = save_path.stat().st_size
 
     file_url = f"/api/uploads/attachments/{unique_name}"
@@ -487,6 +488,8 @@ def parse_current_affairs_document():
     save_path = UPLOAD_ATTACHMENTS_DIR / unique_name
     with open(save_path, "wb") as f:
         f.write(file_bytes)
+    from utils.media_access import register_upload
+    register_upload(save_path)
 
     file_url = f"/api/uploads/attachments/{unique_name}"
     file_size = len(file_bytes)

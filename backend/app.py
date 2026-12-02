@@ -2,7 +2,8 @@ import os
 import sys
 import time
 import logging
-from datetime import datetime
+import mimetypes
+import threading
 
 # Ensure backend root is in sys.path so modules (config, routes, etc.) resolve cleanly
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -14,9 +15,11 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-from flask import Flask, jsonify, send_from_directory, request
+from flask import Flask, g, jsonify, request, send_file
 from flask_cors import CORS
+from werkzeug.utils import safe_join
 
+from config.db import get_db
 from config.settings import settings
 from routes.auth_routes import auth_bp
 from routes.admin_users import admin_users_bp
@@ -26,12 +29,14 @@ from routes.admin_results import admin_results_bp
 from routes.admin_courses import admin_courses_bp
 from routes.answerer import answerer_bp
 from routes.exam_categories import admin_exam_categories_bp, answerer_exam_categories_bp
-from routes.learning_resources import admin_documents_bp, admin_announcements_bp, answerer_resources_bp
-from routes.admin_videos import admin_videos_bp, answerer_videos_bp
+from routes.learning_resources import admin_documents_bp, admin_announcements_bp, answerer_resources_bp, announcement_image
+from routes.admin_videos import admin_videos_bp, answerer_videos_bp, stream_video
 from routes.security_routes import security_bp
 from routes.admin_violations import admin_violations_bp
 from routes.admin_audit import admin_audit_bp
 from routes.super_admin import super_admin_bp
+from routes.tenant_domains import tenant_directory_bp, tenant_domains_bp
+from routes.play_integrity import play_integrity_bp
 from routes.admin_security_controls import admin_security_controls_bp, public_security_bp
 from routes.test_series import test_series_bp
 from routes.student_test_series import student_series_bp
@@ -44,6 +49,11 @@ from routes.pyq_current_affairs import pyq_ca_bp
 from routes.student_enrollment_engine import enrollment_bp
 from routes.current_affairs_engine import ca_engine_bp
 from utils.security import add_security_headers
+from utils.authentication import install_authentication
+from utils.cache import get_cached_user_status, set_cached_user_status
+from utils.error_diagnostics import DiagnosticsFlask, error_journal, record_api_failure, record_exception, route_template
+from utils.media_access import install_media_access
+from utils.tenant_domains import install_domain_context
 
 
 def create_app() -> Flask:
@@ -54,21 +64,37 @@ def create_app() -> Flask:
         datefmt="%Y-%m-%d %H:%M:%S",
         stream=sys.stdout
     )
-    logging.getLogger("werkzeug").setLevel(logging.INFO)
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
-    if settings.ERROR_LOG_ENABLED:
-        from utils.error_diagnostics import DiagnosticsFlask, error_journal, record_api_failure
+    app = DiagnosticsFlask(__name__)
+    with app.app_context():
+        journal = error_journal()
+        if journal is not None:
+            journal.prune()
+    install_domain_context(app)
 
-        app = DiagnosticsFlask(__name__)
-        app.after_request(record_api_failure)
-        with app.app_context():
-            error_journal().prune()
-    else:
-        app = Flask(__name__)
+    @app.before_request
+    def record_request_start():
+        g.request_start_time = time.perf_counter()
+        # Preflight must finish before authentication and media ownership checks.
+        if request.method == "OPTIONS":
+            return app.make_default_options_response()
+        return None
+
+    install_authentication(app)
+    install_media_access(app)
 
     # Allow the configured Shine Exam frontend origins.
     origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
-    CORS(app, resources={r"/*": {"origins": origins}}, supports_credentials=True)
+    CORS(
+        app,
+        resources={r"/*": {"origins": origins}},
+        supports_credentials=True,
+        expose_headers=[
+            "Content-Disposition", "Content-Type", "Content-Length",
+            "Content-Range", "Accept-Ranges", "ETag",
+        ],
+    )
 
     # Allow large video uploads (up to 2 GB)
     app.config['MAX_CONTENT_LENGTH'] = 2 * 1024 * 1024 * 1024
@@ -84,17 +110,14 @@ def create_app() -> Flask:
         clean_name = filename.replace("\\", "/")
         if clean_name.startswith("videos/"):
             video_file = clean_name.split("videos/", 1)[-1]
-            from routes.admin_videos import stream_video
             return stream_video(video_file)
 
         uploads_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads")
-        file_path = os.path.join(uploads_dir, filename)
+        file_path = safe_join(uploads_dir, filename)
 
-        if not os.path.exists(file_path):
+        if not file_path or not os.path.isfile(file_path):
             return jsonify({"error": "File not found"}), 404
 
-        import mimetypes
-        from flask import send_file
         ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
         mime, _ = mimetypes.guess_type(file_path)
         if not mime:
@@ -126,17 +149,18 @@ def create_app() -> Flask:
             download_name=download_name,
             conditional=True
         )
-        resp.headers["Access-Control-Allow-Origin"] = "*"
-        resp.headers["Access-Control-Allow-Methods"] = "GET, HEAD, OPTIONS"
-        resp.headers["Access-Control-Expose-Headers"] = "Content-Disposition, Content-Type, Content-Length, Accept-Ranges"
         resp.headers["Accept-Ranges"] = "bytes"
-        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        resp.headers["Cache-Control"] = "private, no-store"
+        resp.headers["Content-Security-Policy"] = "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; sandbox"
         resp.headers.pop("X-Frame-Options", None)
         return resp
 
     # Register active Shine Exam API route groups.
     app.register_blueprint(auth_bp, url_prefix="/api/auth")
     app.register_blueprint(super_admin_bp, url_prefix="/api/super-admin")
+    app.register_blueprint(tenant_domains_bp, url_prefix="/api/super-admin/tenant-domains")
+    app.register_blueprint(tenant_directory_bp, url_prefix="/api/public/tenants")
+    app.register_blueprint(play_integrity_bp, url_prefix="/api/public/integrity")
     app.register_blueprint(admin_users_bp, url_prefix="/api/admin/users")
     app.register_blueprint(admin_exams_bp, url_prefix="/api/admin/exams")
     app.register_blueprint(admin_dashboard_bp, url_prefix="/api/admin")
@@ -154,7 +178,6 @@ def create_app() -> Flask:
     @app.route("/answerer/announcements/<announcement_id>/image", methods=["GET"])
     @app.route("/admin/announcements/<announcement_id>/image", methods=["GET"])
     def route_announcement_image_direct(announcement_id):
-        from routes.learning_resources import announcement_image
         return announcement_image(announcement_id)
     app.register_blueprint(security_bp,    url_prefix="/api/security")
     app.register_blueprint(admin_violations_bp, url_prefix="/api/admin/violations")
@@ -174,19 +197,9 @@ def create_app() -> Flask:
     app.register_blueprint(ca_engine_bp, url_prefix="/api/admin/current-affairs")
     app.register_blueprint(ca_engine_bp, url_prefix="/api/answerer/current-affairs", name="answerer_current_affairs")
 
-
-
-    @app.before_request
-    def record_request_start():
-        request._start_time = time.time()
-
     # Global firewall: If a candidate account is inactive/suspended, block all requests
     @app.before_request
     def global_candidate_security_gate():
-        # ALWAYS allow CORS preflight OPTIONS requests
-        if request.method == "OPTIONS":
-            return jsonify({"status": "ok"}), 200
-
         path = request.path
 
         # Always allow these paths without account checks
@@ -205,22 +218,17 @@ def create_app() -> Flask:
             return None
 
         # CRITICAL: Never block exam submission
-        if "/submit" in path or path.endswith("/submit"):
+        if request.method == "POST" and path.startswith("/api/answerer/") and path.rstrip("/").endswith("/submit"):
             return None
 
-        user_id = (
-            request.headers.get("X-User-Id")
-            or request.args.get("userId")
-            or ""
-        )
-        if not user_id and request.is_json:
-            body = request.get_json(silent=True) or {}
-            user_id = body.get("userId", "")
-
+        # Authentication establishes the actor; public payloads are not identities.
+        current_user = getattr(g, "current_user", None)
+        if not current_user or current_user.get("role") != "answerer":
+            return None
+        user_id = current_user.get("userId")
         if not user_id:
             return None
 
-        from utils.cache import get_cached_user_status, set_cached_user_status
         user_key = str(user_id).strip()
         cached_info = get_cached_user_status(user_key)
 
@@ -233,7 +241,6 @@ def create_app() -> Flask:
                 }), 403
             return None
 
-        from config.db import get_db
         db = get_db()
         user = db.users.find_one(
             {"$or": [{"userId": user_key}, {"naxUnid": user_key}], "role": "answerer"},
@@ -251,44 +258,39 @@ def create_app() -> Flask:
                 }), 403
         else:
             set_cached_user_status(user_key, {"isActive": True, "statusReason": ""}, ttl_seconds=15)
-
-    # Support large video and asset uploads (up to 2 GB)
-    app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024 * 1024
+        return None
 
     # Add security headers and log every API response to the terminal
     @app.after_request
     def process_response_and_log(response):
         # 1. Apply security headers
+        content_security_policy = response.headers.get("Content-Security-Policy")
         response = add_security_headers(response)
-        if request.path.startswith("/uploads") or request.path.startswith("/api/uploads"):
+        if request.path.startswith((
+            "/uploads/", "/api/uploads/", "/api/admin/videos/stream/",
+            "/api/answerer/classes/stream/",
+        )):
             response.headers.pop("X-Frame-Options", None)
-            response.headers["Access-Control-Allow-Origin"] = "*"
+            # Let Flask-CORS apply the configured origin and credential policy,
+            # including for responses returned by the video streaming engine.
+            response.headers.pop("Access-Control-Allow-Origin", None)
+            response.headers["Cache-Control"] = "private, no-store"
+            if content_security_policy:
+                response.headers["Content-Security-Policy"] = content_security_policy
 
         # 2. Calculate execution time
-        start_time = getattr(request, "_start_time", None)
-        if start_time:
-            latency_ms = int((time.time() - start_time) * 1000)
+        start_time = getattr(g, "request_start_time", None)
+        if start_time is not None:
+            latency_ms = int((time.perf_counter() - start_time) * 1000)
             latency_str = f"{latency_ms}ms"
         else:
             latency_str = "-ms"
 
-        # 3. Format method, path, IP, status code
+        # Use the route template to avoid logging user data in URLs.
         method = request.method
-        path = request.path
-        if request.query_string:
-            qs = request.query_string.decode("utf-8", errors="replace")
-            if qs:
-                path = f"{path}?{qs}"
         status_code = response.status_code
-        ip = request.headers.get("X-Forwarded-For", request.remote_addr or "127.0.0.1").split(",")[0].strip()
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        # Color indicator based on HTTP status code
-        # 2xx: Green/Normal, 3xx: Cyan, 4xx: Yellow, 5xx: Red
-        status_tag = f"[{status_code}]"
-        print(f"[{ts}] [API] {method:<6} {path:<45} -> {status_tag} ({latency_str}) [IP: {ip}]", flush=True)
-
-        return response
+        app.logger.info("[API] %s %s -> [%s] (%s)", method, route_template(), status_code, latency_str)
+        return record_api_failure(response)
 
 
     @app.errorhandler(404)
@@ -296,30 +298,28 @@ def create_app() -> Flask:
         return jsonify({"error": "Not found"}), 404
 
     @app.errorhandler(500)
-    def server_error(e):
-        # Return safe JSON errors without exposing backend stack traces.
-        import traceback
-        err_tb = traceback.format_exc()
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        print(f"[{ts}] [ERROR 500] {request.method} {request.path}\n{err_tb}", flush=True)
+    def server_error(_):
         return jsonify({"error": "Internal server error"}), 500
 
     # Auto-seed master database on fresh initialization if empty
     try:
-        from config.db import get_db
-        _db = get_db()
-        if _db.exams.count_documents({}) == 0:
-            import threading
-            from seed import seed_db
-            threading.Thread(target=seed_db, kwargs={"drop": False}, daemon=True).start()
-    except Exception as _e:
-        print(f"[INIT] Database auto-seed check skipped: {_e}", flush=True)
+        if os.getenv("SHINE_AUTO_SEED", "false").lower() == "true":
+            _db = get_db()
+            if _db.exams.count_documents({}) == 0:
+                # Keep optional seed-module initialization out of normal startup.
+                from seed import seed_db  # noqa: PLC0415
+                threading.Thread(target=seed_db, kwargs={"drop": False}, daemon=True).start()
+    except Exception as error:
+        record_exception(error, "Database auto-seed check failed", kind="database")
 
     return app
 
 app = create_app()
 
 if __name__ == "__main__":
-    app = create_app()
     # On Windows, use_reloader=False prevents WinError 10038 socket collision
-    app.run(host="0.0.0.0", port=settings.PORT, debug=True, threaded=True, use_reloader=False)
+    app.run(
+        host="0.0.0.0", port=settings.PORT,
+        debug=os.getenv("FLASK_DEBUG", "false").lower() in {"1", "true"},
+        threaded=True, use_reloader=False,
+    )

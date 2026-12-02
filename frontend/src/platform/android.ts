@@ -48,12 +48,18 @@ export function installSessionTransport(apiBase: string) {
   };
 }
 
+let documentIdentity: { organization: string; name: string; userId: string; expiresAt: string } | null = null;
+
+export function setDocumentIdentity(identity: typeof documentIdentity) {
+  documentIdentity = identity;
+}
+
 export function documentContext() {
-  let tenant: Record<string, string> = {};
-  try { tenant = JSON.parse(sessionStorage.getItem('tenant_info') || '{}'); } catch { /* Missing branding */ }
-  return JSON.stringify({ organization: tenant.brandTitle || tenant.name || '',
-    tenantId: sessionStorage.getItem('activeTenantId') || sessionStorage.getItem('tenantId') || '',
-    userId: sessionStorage.getItem('userId') || '', sessionId: sessionStorage.getItem('securitySessionId') || '' });
+  return JSON.stringify(documentIdentity || {});
+}
+
+export function isAndroidPortal() {
+  return Boolean(window.ShineAndroid) || navigator.userAgent.includes('VictoryPortalAndroid');
 }
 
 export async function transferDocument(blob: Blob, name: string, preview = false) {

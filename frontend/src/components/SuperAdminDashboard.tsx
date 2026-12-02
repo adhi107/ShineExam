@@ -1,6 +1,9 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { apiGet, apiPost, apiPut, apiDelete, buildUrl, getMediaUrl } from "../services/api";
 import { useTenant } from "../context/TenantContext";
+import BackendErrorLogs from "./BackendErrorLogs";
+import { formatIndiaTimestamp } from "../utils/indiaTime";
+import TenantDomainSettings from "./TenantDomainSettings";
 import ConfirmDialog, { DialogVariant } from "./ConfirmDialog";
 import "./SuperAdminDashboard.css";
 
@@ -354,6 +357,7 @@ const DEFAULT_SECURITY_POLICY: TenantSecurityPolicy = {
 };
 
 const DEFAULT_ORG_MODULES: Record<string, boolean> = {
+  enrollment: true,
   testSeries: true,
   onlineExams: true,
   videoClasses: true,
@@ -375,6 +379,13 @@ interface PlatformModuleDefinition {
 }
 
 const PLATFORM_MODULES: PlatformModuleDefinition[] = [
+  {
+    key: "enrollment",
+    name: "Enrollment & Optional",
+    category: "Student Management",
+    description: "Manage student enrollments, eligible exams, batches, and optional subjects.",
+    badge: "Enrollment",
+  },
   {
     key: "testSeries",
     name: "Test Series & Descriptive Tests",
@@ -405,7 +416,7 @@ const PLATFORM_MODULES: PlatformModuleDefinition[] = [
   },
   {
     key: "pyqBank",
-    name: "Previous Year Questions (PYQ)",
+    name: "Question Bank & Previous Year Questions",
     category: "Question Bank",
     description: "Year-wise archive papers, solved past question repository, answer explanations, and subject-wise filtering.",
     badge: "Content",
@@ -620,7 +631,7 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
 
   // Selected Tenant in Access Controls & Extensibility
   const [selectedAccessTenantId, setSelectedAccessTenantIdState] = useState<string>(() => {
-    return localStorage.getItem("superAdminSelectedTenantId") || "100";
+    return localStorage.getItem("superAdminSelectedTenantId") || "";
   });
 
   const setSelectedAccessTenantId = (tid: string) => {
@@ -669,6 +680,9 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
   // Organization-Wise Permission Filters
   const [accessCategoryFilter, setAccessCategoryFilter] = useState<string>("all");
   const [accessStateFilter, setAccessStateFilter] = useState<string>("all");
+  const moduleWriteInFlight = useRef(false);
+  const moduleWriteVersion = useRef(0);
+  const [savingModule, setSavingModule] = useState(false);
   const [accessSearchQuery, setAccessSearchQuery] = useState<string>("");
 
   // Search & Filters State
@@ -766,6 +780,7 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
   }, []);
 
   const loadDashboardData = async () => {
+    const moduleVersion = moduleWriteVersion.current;
     try {
       const [statsRes, orgsRes, adminsRes, summaryRes] = await Promise.all([
         apiGet<{ stats: GlobalStats; organizations: OrgItem[] }>("/super-admin/dashboard/stats"),
@@ -776,7 +791,7 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
 
       if (statsRes.stats) setStats(statsRes.stats);
       if (orgsRes.organizations) {
-        setOrganizations(orgsRes.organizations);
+        if (moduleVersion === moduleWriteVersion.current) setOrganizations(orgsRes.organizations);
         if (orgsRes.organizations.length > 0 && !selectedAccessTenantId) {
           setSelectedAccessTenantId(orgsRes.organizations[0].tenantId);
         }
@@ -791,10 +806,10 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
 
   const loadDiagnostics = async () => {
     try {
-      const res = await apiGet<SystemDiagnostics>("/super-admin/system/diagnostics");
+      const res = await apiGet<SystemDiagnostics>("/super-admin/system/diagnostics", { bypassCache: true });
       if (res) setDiagnostics(res);
     } catch {
-      // Fallback
+      setDiagnostics(null);
     }
   };
 
@@ -818,10 +833,10 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
 
   const loadAuditLogs = async () => {
     try {
-      const res = await apiGet<{ logs: AuditLogItem[] }>("/admin/audit-logs");
+      const res = await apiGet<{ logs: AuditLogItem[] }>("/super-admin/system/audit-logs", { bypassCache: true });
       if (res && res.logs) setAuditLogs(res.logs);
     } catch {
-      // Fallback
+      setAuditLogs([]);
     }
   };
 
@@ -1030,6 +1045,11 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
 
   const handleQuickToggleFeature = async (featureKey: string) => {
     if (!activeAccessOrg) return;
+    const module = PLATFORM_MODULES.find(({ key }) => key === featureKey);
+    if (module) {
+      await handleToggleTenantModule(module);
+      return;
+    }
     const currentFeatures = { ...DEFAULT_FEATURES, ...(activeAccessOrg.features || {}) };
     const updatedFeatures = { ...currentFeatures, [featureKey]: !currentFeatures[featureKey] };
 
@@ -1044,58 +1064,32 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
     }
   };
 
-  const handleToggleTenantModule = async (moduleKey: string) => {
-    if (!activeAccessOrg) return;
-    const currentModules = {
-      ...DEFAULT_ORG_MODULES,
-      ...(activeAccessOrg.enabledModules || {}),
-    };
-    const nextVal = currentModules[moduleKey] === false ? true : false;
-    const updatedModules = { ...currentModules, [moduleKey]: nextVal };
-
-    // Optimistically update local state so UI reflects change immediately
-    setOrganizations((prev) =>
-      prev.map((org) =>
-        org.tenantId === activeAccessOrg.tenantId
-          ? { ...org, enabledModules: updatedModules }
-          : org
-      )
-    );
-
-    const targetTenantId = encodeURIComponent(activeAccessOrg.tenantId || activeAccessOrg.id || "");
-    const targetOrgId = encodeURIComponent(activeAccessOrg.id || activeAccessOrg.tenantId || "");
-
+  const handleToggleTenantModule = async (mod: PlatformModuleDefinition) => {
+    if (!activeAccessOrg || moduleWriteInFlight.current) return;
+    const { tenantId, name, enabledModules } = activeAccessOrg;
+    const target = encodeURIComponent(tenantId);
+    const enabled = (enabledModules?.[mod.key] ?? DEFAULT_ORG_MODULES[mod.key]) === false;
+    moduleWriteInFlight.current = true;
+    setSavingModule(true);
     try {
-      await apiPut(`/super-admin/tenants/${targetTenantId}/modules`, {
-        modules: updatedModules,
+      const result = await apiPut<{ tenantId: string; modules: Record<string, boolean> }>(`/super-admin/tenants/${target}/modules`, {
+        modules: { [mod.key]: enabled },
       });
-      showToast(
-        `Module '${moduleKey}' is now ${nextVal ? "ENABLED" : "DISABLED"} for ${activeAccessOrg.name}`
-      );
-      loadDashboardData();
-    } catch (err: any) {
-      try {
-        await apiPut(`/super-admin/access-controls/${targetTenantId}`, {
-          enabledModules: updatedModules,
-        });
-        showToast(
-          `Module '${moduleKey}' is now ${nextVal ? "ENABLED" : "DISABLED"} for ${activeAccessOrg.name}`
-        );
-        loadDashboardData();
-      } catch (err2: any) {
-        try {
-          await apiPut(`/super-admin/organizations/${targetOrgId}`, {
-            enabledModules: updatedModules,
-          });
-          showToast(
-            `Module '${moduleKey}' is now ${nextVal ? "ENABLED" : "DISABLED"} for ${activeAccessOrg.name}`
-          );
-          loadDashboardData();
-        } catch (err3: any) {
-          showToast(err3.message || "Failed to update module");
-          loadDashboardData();
-        }
+      if (result.tenantId !== tenantId || result.modules?.[mod.key] !== enabled) {
+        throw new Error(`The server did not save ${mod.name} for ${name}. Check that the backend supports this module.`);
       }
+      moduleWriteVersion.current++;
+      setOrganizations((previous) => previous.map((org) =>
+        org.tenantId === tenantId
+          ? { ...org, enabledModules: result.modules, features: { ...org.features, ...result.modules } }
+          : org
+      ));
+      showToast(`${mod.name} ${enabled ? "enabled" : "disabled"} for ${name}`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not update module access");
+    } finally {
+      moduleWriteInFlight.current = false;
+      setSavingModule(false);
     }
   };
 
@@ -3058,7 +3052,7 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
                   <div className="tenant-picker-dropdown">
                     <label>Target Organization:</label>
                     <select
-                      value={selectedAccessTenantId}
+                      value={activeAccessOrg?.tenantId ?? ""}
                       onChange={(e) => setSelectedAccessTenantId(e.target.value)}
                     >
                       {organizations.map((org) => (
@@ -3077,6 +3071,8 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
                   </button>
                 </div>
               </div>
+
+              {activeAccessOrg && <TenantDomainSettings key={activeAccessOrg.tenantId} tenantId={activeAccessOrg.tenantId} />}
 
               {/* 1-Click Policy Presets Banner */}
               <div className="policy-presets-bar">
@@ -3157,37 +3153,33 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
                     const isEnabled =
                       (activeAccessOrg?.enabledModules?.[mod.key] ?? DEFAULT_ORG_MODULES[mod.key]) !== false;
                     return (
-                      <div
+                      <button
+                        type="button"
                         key={mod.key}
                         className={`tenant-module-card ${isEnabled ? "mod-active" : "mod-disabled"}`}
-                        onClick={() => handleToggleTenantModule(mod.key)}
+                        role="switch"
+                        aria-checked={isEnabled}
+                        aria-label={mod.name}
+                        disabled={savingModule || !activeAccessOrg}
+                        onClick={() => void handleToggleTenantModule(mod)}
                       >
-                        <div className="mod-card-top">
+                        <span className="mod-card-top">
                           <span className={`mod-badge mod-badge-${isEnabled ? "on" : "off"}`}>
                             {mod.badge}
                           </span>
-                          <div className="card-switch-wrap" onClick={(e) => e.stopPropagation()}>
-                            <label className="switch-toggle" title={`Toggle ${mod.name}`}>
-                              <input
-                                type="checkbox"
-                                checked={isEnabled}
-                                onChange={() => handleToggleTenantModule(mod.key)}
-                              />
-                              <span className="slider round"></span>
-                            </label>
-                          </div>
-                        </div>
+                          <span className="switch-toggle" aria-hidden="true"><span className="slider round" /></span>
+                        </span>
 
-                        <div className="mod-card-body">
-                          <div className="mod-title-row">
-                            <h4>{mod.name}</h4>
+                        <span className="mod-card-body">
+                          <span className="mod-title-row">
+                            <strong className="mod-title">{mod.name}</strong>
                             <span className={`mod-status-indicator ${isEnabled ? "ind-on" : "ind-off"}`}>
                               {isEnabled ? "ENABLED" : "DISABLED"}
                             </span>
-                          </div>
-                          <p className="mod-desc">{mod.description}</p>
-                        </div>
-                      </div>
+                          </span>
+                          <span className="mod-desc">{mod.description}</span>
+                        </span>
+                      </button>
                     );
                   })}
                 </div>
@@ -4820,19 +4812,21 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
 
           {/* ── TAB 9: SYSTEM HEALTH & TELEMETRY ── */}
           {activeTab === "health" && (
-            <div className="super-tab-content">
+            <div className="super-tab-content super-health-section">
               <div className="super-section-header">
                 <div>
                   <h2>System Health & Database Telemetry</h2>
                   <p>Real-time database latency, active connections, and collection volume.</p>
                 </div>
                 <button type="button" className="btn-super-primary" onClick={loadDiagnostics}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" style={{ marginRight: 6 }}>
+                  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                     <polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
                   </svg>
                   <span>Refresh Telemetry</span>
                 </button>
               </div>
+
+              <BackendErrorLogs />
 
               {diagnostics && (
                 <div className="health-grid">
@@ -5006,7 +5000,7 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
                 <table className="super-table">
                   <thead>
                     <tr>
-                      <th>Timestamp</th>
+                      <th>Timestamp (IST)</th>
                       <th>Action</th>
                       <th>User ID</th>
                       <th>Tenant ID</th>
@@ -5024,7 +5018,7 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
                       filteredAuditLogs.map((log, idx) => (
                         <tr key={log.id || idx}>
                           <td className="font-mono text-xs text-slate-500">
-                            {log.timestamp ? new Date(log.timestamp).toLocaleString() : "—"}
+                            {formatIndiaTimestamp(log.timestamp)}
                           </td>
                           <td><strong>{log.action}</strong></td>
                           <td><code>{log.userId || "system"}</code></td>

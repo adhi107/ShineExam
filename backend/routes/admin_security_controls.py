@@ -10,9 +10,12 @@ Endpoints for Admin Security Controls & Settings:
 """
 
 from datetime import datetime, timedelta
-from flask import Blueprint, jsonify, request
-from config.db import get_db
+from flask import Blueprint, g, jsonify, request
+from config.db import get_db, get_raw_db
+from utils.authentication import authenticate
 from utils.security import audit_log
+from utils.session_devices import integer_policy
+from utils.tenant import DEFAULT_TENANT_ID, PLATFORM_TENANT_IDS, build_tenant_filter
 
 admin_security_controls_bp = Blueprint("admin_security_controls", __name__)
 public_security_bp = Blueprint("public_security", __name__)
@@ -49,6 +52,25 @@ DEFAULT_SECURITY_SETTINGS = {
     "updatedAt": datetime.utcnow().isoformat(),
     "updatedBy": "system"
 }
+
+
+def tenant_screen_policy(org, settings):
+    org = org or {}
+    policy = org.get("securityPolicy") or {}
+    features = org.get("features") or {}
+    modules = settings.get("screenshotProtectedModules", DEFAULT_SECURITY_SETTINGS["screenshotProtectedModules"])
+    if not isinstance(modules, list):
+        modules = DEFAULT_SECURITY_SETTINGS["screenshotProtectedModules"]
+    shield = policy.get("enforceScreenShield") is not False and features.get("screenProtection") is not False
+    strict = bool(settings.get("strictScreenshotLock", True)) and shield
+    return {
+        "enforceScreenShield": shield,
+        "strictScreenshotLock": strict and policy.get("blockOnScreenshot") is not False,
+        "blockOnScreenshot": strict and policy.get("blockOnScreenshot") is not False,
+        "blockOnScreenRecord": strict and policy.get("blockOnScreenRecord") is not False,
+        "screenshotAllowedAttempts": integer_policy(settings, "screenshotAllowedAttempts", 1, 1, 100),
+        "screenshotProtectedModules": modules if shield else [],
+    }
 
 
 @admin_security_controls_bp.get("/security-settings")
@@ -340,45 +362,37 @@ def get_public_security_config():
     Public lightweight endpoint for candidates & frontend to read active security, watermark & auto-logout settings.
     Strictly isolated per-tenant: respects organization securityPolicy and tenant-level system_settings.
     """
-    from utils.tenant import get_request_tenant_id, build_tenant_filter, DEFAULT_TENANT_ID
-    db = get_db()
-    tenant_id = get_request_tenant_id()
-    tenant_filter = build_tenant_filter(tenant_id)
-
-    # 1. Fetch organization record for this tenant
+    db = get_raw_db()
+    user = authenticate(db)
+    tenant_id = g.get("verified_tenant_id") or DEFAULT_TENANT_ID
+    if user and user.get("isActive", True):
+        if user["role"] == "super_admin":
+            tenant_id = request.headers.get("X-Tenant-Id") or tenant_id
+        else:
+            tenant_id = user.get("tenantId") or DEFAULT_TENANT_ID
+    if tenant_id in PLATFORM_TENANT_IDS:
+        tenant_id = g.get("verified_tenant_id") or DEFAULT_TENANT_ID
     org = None
-    if tenant_id and tenant_id != "all":
-        org = db.organizations.find_one({
-            "$or": [{"tenantId": tenant_id}, {"slug": tenant_id}]
-        })
+    settings = {}
+    if user and user.get("isActive", True):
+        org = db.organizations.find_one({"tenantId": tenant_id})
+        settings = db.system_settings.find_one({**build_tenant_filter(tenant_id), "type": "security_config"}) or {}
 
     org_sec_policy = (org.get("securityPolicy") or {}) if org else {}
-
-    # 2. Fetch tenant-specific settings (DO NOT fallback to other tenants' records)
-    settings = db.system_settings.find_one({**tenant_filter, "type": "security_config"})
-    if not settings:
-        settings = dict(DEFAULT_SECURITY_SETTINGS)
 
     # 3. Super Admin organization securityPolicy overrides / sets boundaries
     watermark_enabled = bool(settings.get("watermarkEnabled", True))
     if org_sec_policy.get("enforceWatermark") is False:
         watermark_enabled = False
 
-    strict_screenshot_lock = bool(settings.get("strictScreenshotLock", True))
-    if org_sec_policy.get("blockOnScreenshot") is False:
-        strict_screenshot_lock = False
-
     auto_logout_minutes = int(org_sec_policy.get("sessionTimeoutMinutes") or settings.get("autoLogoutMinutes") or 15)
 
-    return jsonify({
+    response = jsonify({
         "tenantId": tenant_id,
         "autoLogoutEnabled": bool(settings.get("autoLogoutEnabled", True)),
         "autoLogoutMinutes": auto_logout_minutes,
         "sessionTimeoutMinutes": auto_logout_minutes,
-        "strictScreenshotLock": strict_screenshot_lock,
-        "blockOnScreenshot": strict_screenshot_lock,
-        "screenshotAllowedAttempts": int(settings.get("screenshotAllowedAttempts", 1)),
-        "screenshotProtectedModules": list(settings.get("screenshotProtectedModules", ["exam", "results", "documents", "classes"])),
+        **tenant_screen_policy(org, settings),
         "watermarkEnabled": watermark_enabled,
         "enforceWatermark": watermark_enabled,
         "watermarkIntervalSec": int(settings.get("watermarkIntervalSec", 8)),
@@ -393,3 +407,5 @@ def get_public_security_config():
         "solutionReportWatermarkIncludeCandidate": bool(settings.get("solutionReportWatermarkIncludeCandidate", True)),
         "solutionReportWatermarkIncludeTimestamp": bool(settings.get("solutionReportWatermarkIncludeTimestamp", True)),
     })
+    response.headers["Cache-Control"] = "private, no-store"
+    return response

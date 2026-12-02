@@ -3,7 +3,7 @@ from pathlib import Path
 import uuid
 
 from bson import ObjectId
-from flask import Blueprint, jsonify, request, send_file
+from flask import Blueprint, g, jsonify, request, send_file
 from werkzeug.utils import secure_filename
 
 from config.db import get_db
@@ -50,6 +50,8 @@ def documents_collection():
         stored_name = f"{uuid.uuid4().hex}.{extension}"
         path = UPLOAD_DIR / stored_name
         upload.save(path)
+        from utils.media_access import register_upload
+        register_upload(path)
         mime = upload.mimetype
         size = path.stat().st_size
     else:
@@ -137,7 +139,7 @@ def candidate_documents():
 
 @answerer_resources_bp.get("/documents/<document_id>/download")
 def download_document(document_id):
-    user_id=str(request.args.get("userId") or "").strip();db=get_db()
+    user_id=g.current_user["userId"];db=get_db()
     try: oid=ObjectId(document_id)
     except Exception: return jsonify({"error":"Invalid document id"}),400
     if not db.document_assignments.find_one({"documentId":oid,"userId":user_id}): return jsonify({"error":"Document not assigned"}),403
@@ -145,12 +147,14 @@ def download_document(document_id):
     if not doc:return jsonify({"error":"Document not found"}),404
     path=UPLOAD_DIR/doc.get("filename","")
     if not path.is_file():return jsonify({"error":"Document file is missing"}),404
-    return send_file(path,as_attachment=True,download_name=doc.get("originalName") or path.name,mimetype=doc.get("mimeType"))
+    response = send_file(path,as_attachment=True,download_name=doc.get("originalName") or path.name,mimetype=doc.get("mimeType"))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @answerer_resources_bp.get("/documents/<document_id>/view")
 def view_document(document_id):
-    user_id = str(request.args.get("userId") or "").strip()
+    user_id = g.current_user["userId"]
     db = get_db()
     try:
         oid = ObjectId(document_id)
@@ -171,8 +175,7 @@ def view_document(document_id):
         elif ext in (".png", ".jpg", ".jpeg"): mimetype = f"image/{ext.replace('.', '')}"
         elif ext == ".txt": mimetype = "text/plain"
     resp = send_file(path, as_attachment=False, download_name=doc.get("originalName") or path.name, mimetype=mimetype)
-    resp.headers["Access-Control-Allow-Origin"] = "*"
-    resp.headers["Content-Disposition"] = f'inline; filename="{doc.get("originalName") or path.name}"'
+    resp.headers["Cache-Control"] = "private, no-store"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers.pop("X-Frame-Options", None)
     return resp
