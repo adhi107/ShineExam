@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "!{/privacy,/privacy.html}", "destination": "/index.html" }
+  ]
+}

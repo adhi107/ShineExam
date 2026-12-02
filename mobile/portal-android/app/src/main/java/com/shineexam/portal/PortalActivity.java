@@ -81,9 +81,22 @@ public final class PortalActivity extends Activity {
             }
         }));
         root.setBackgroundColor(Color.WHITE);
-        setContentView(root);
+        View content = root;
+        if (existingWeb && !BuildConfig.PRIVACY_POLICY_URL.isEmpty()) {
+            LinearLayout layout = new LinearLayout(this);
+            layout.setOrientation(LinearLayout.VERTICAL);
+            Button privacy = new Button(this);
+            privacy.setText("Privacy policy");
+            privacy.setOnClickListener(view -> openExternal(Uri.parse(BuildConfig.PRIVACY_POLICY_URL)));
+            LinearLayout.LayoutParams link = new LinearLayout.LayoutParams(-2, -2);
+            link.gravity = android.view.Gravity.END;
+            layout.addView(privacy, link);
+            layout.addView(root, new LinearLayout.LayoutParams(-1, 0, 1));
+            content = layout;
+        }
+        setContentView(content);
         // API 35+ edge-to-edge: consume actual system/IME insets, including rotation.
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
+        content.setOnApplyWindowInsetsListener((view, insets) -> {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
