@@ -3544,7 +3544,7 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
                           {activeAccessOrg?.securityPolicy?.blockOnScreenshot !== false ? "BLOCK ON" : "WARN ONLY"}
                         </span>
                       </div>
-                      <p>Suspends the candidate account immediately if PrintScreen, Win+Shift+S, or Ctrl+P is pressed.</p>
+                      <p>Applies the suspension threshold to screenshot shortcuts used in focused, protected student content.</p>
                     </div>
                   </div>
                 )}
@@ -3581,7 +3581,7 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onLogout, onE
                           {activeAccessOrg?.securityPolicy?.blockOnScreenRecord !== false ? "PROTECTED" : "DISABLED"}
                         </span>
                       </div>
-                      <p>Detects third-party capture APIs (`getDisplayMedia`) and blocks background screen sharing.</p>
+                      <p>Applies the suspension threshold to detected browser recording in protected student content.</p>
                     </div>
                   </div>
                 )}

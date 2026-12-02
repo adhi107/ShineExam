@@ -41,26 +41,6 @@ const Login: React.FC<LoginProps> = ({ onLogin, defaultRole = 'answerer' }) => {
         variant: 'warning', buttonText: 'Sign in' });
       return;
     }
-    const isSuspended = sessionStorage.getItem("account_permanently_blocked") === "true";
-    if (isSuspended) {
-      sessionStorage.removeItem("account_permanently_blocked");
-      setAlertState({
-        isOpen: true,
-        title: "Account Suspended",
-        message: (
-          <>
-            Your account has been suspended due to an exam security violation.
-            <br /><br />
-            Please contact your system administrator to unblock your account.
-          </>
-        ),
-        variant: "suspended",
-        icon: "🚫",
-        buttonText: "Acknowledge",
-      });
-      return;
-    }
-
     const idleMins = sessionStorage.getItem("inactivity_logout_alert");
     if (idleMins) {
       sessionStorage.removeItem("inactivity_logout_alert");
@@ -126,7 +106,8 @@ const Login: React.FC<LoginProps> = ({ onLogin, defaultRole = 'answerer' }) => {
         msg.toLowerCase().includes("screenshot") ||
         msg.toLowerCase().includes("violation") ||
         msg.toLowerCase().includes("blocked") ||
-        msg.toLowerCase().includes("inactive")
+        msg.toLowerCase().includes("inactive") ||
+        msg.toLowerCase().includes("deactivated")
       ) {
         setAlertState({
           isOpen: true,

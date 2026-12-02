@@ -174,17 +174,17 @@ def login():
             record_exception(error, "Invalid account validity configuration", kind="security")
             return jsonify({"error": "Invalid account validity configuration"}), 403
 
-    if role == "answerer" and not user.get("isActive", True):
+    if not user.get("isActive", True):
         status_reason = user.get("statusReason", "")
         if status_reason == "validity_expired":
             error_msg = "Your account validity has expired. Please contact your administrator."
-        elif status_reason in ("security_violation_screenshot", "security_violation_recording"):
+        elif role == "answerer" and status_reason in ("security_violation_screenshot", "security_violation_recording"):
             error_msg = "Your account has been blocked due to security violations (screenshot/screen recording). Please contact the administrator to unblock your account."
         else:
             error_msg = "Your account is deactivated. Please contact your administrator to regain access."
         
         audit_log("LOGIN_FAILED", user_id=userId, details={"reason": "account_blocked", "statusReason": status_reason}, severity="warning", actor=user)
-        return jsonify({"error": error_msg, "blocked": True, "statusReason": status_reason}), 403
+        return jsonify({"error": error_msg, "blocked": role == "answerer", "statusReason": status_reason}), 403
 
     # Check Organization Status for non-superadmin
     tenant_id = user.get("tenantId") or DEFAULT_TENANT_ID

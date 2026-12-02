@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useCallback, useState } from 'react';
 import { useSecurityContext } from './SecurityContext';
-import { buildUrl } from '../services/api';
+import { apiGet } from '../services/api';
 import './security.css';
 
 export type WatermarkModuleType = 'exam' | 'results' | 'documents' | 'classes' | 'dashboard' | 'general';
@@ -35,11 +35,7 @@ export interface DynamicWatermarkProps {
 interface PublicSecurityConfig {
   watermarkEnabled: boolean;
   watermarkModules: string[];
-  watermarkIntervalSec: number;
   solutionReportWatermarkEnabled?: boolean;
-  solutionReportWatermarkText?: string;
-  solutionReportWatermarkColor?: string;
-  solutionReportWatermarkOpacity?: number;
 }
 
 function drawWatermark(
@@ -139,55 +135,11 @@ function drawWatermark(
   }
 }
 
-// Module-level cache of the public security config (refreshed every 5s)
-let _cachedConfig: PublicSecurityConfig | null = null;
-let _lastConfigFetch = 0;
-const CONFIG_CACHE_TTL_MS = 5_000; // 5 seconds — fast response to admin toggle
-
-async function fetchSecurityConfig(): Promise<PublicSecurityConfig> {
-  const now = Date.now();
-  if (_cachedConfig && now - _lastConfigFetch < CONFIG_CACHE_TTL_MS) {
-    return _cachedConfig;
-  }
-  try {
-    const activeTenantId = (typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem('activeTenantId') || sessionStorage.getItem('tenantId')) : null) || 'default';
-    const headers: Record<string, string> = {};
-    if (activeTenantId) headers['X-Tenant-Id'] = activeTenantId;
-
-    const res = await fetch(buildUrl('/public/security/config'), {
-      headers,
-      credentials: 'omit',
-    });
-    if (res.ok) {
-      const data = await res.json();
-      _cachedConfig = {
-        watermarkEnabled: data.watermarkEnabled !== false,
-        watermarkModules: Array.isArray(data.watermarkModules) ? data.watermarkModules : ['exam', 'results', 'documents', 'classes', 'dashboard'],
-        watermarkIntervalSec: typeof data.watermarkIntervalSec === 'number' ? data.watermarkIntervalSec : 8,
-        solutionReportWatermarkEnabled: data.solutionReportWatermarkEnabled !== false,
-        solutionReportWatermarkText: data.solutionReportWatermarkText || '',
-        solutionReportWatermarkColor: data.solutionReportWatermarkColor || '#dc2626',
-        solutionReportWatermarkOpacity: typeof data.solutionReportWatermarkOpacity === 'number' ? data.solutionReportWatermarkOpacity : 0.25,
-      };
-      _lastConfigFetch = now;
-      return _cachedConfig;
-    }
-  } catch {
-    // Backend offline — use last known config to respect admin's last known setting
-  }
-  // If we have a cached config (from a prior successful fetch), use it even if stale
-  if (_cachedConfig) return _cachedConfig;
-  // Fallback defaults
-  return {
-    watermarkEnabled: true,
-    watermarkModules: ['exam', 'results', 'documents', 'classes', 'dashboard'],
-    watermarkIntervalSec: 8,
-    solutionReportWatermarkEnabled: true,
-    solutionReportWatermarkText: '',
-    solutionReportWatermarkColor: '#dc2626',
-    solutionReportWatermarkOpacity: 0.25,
-  };
-}
+const CONFIG_POLL_MS = 5_000;
+const DEFAULT_CONFIG: PublicSecurityConfig = {
+  watermarkEnabled: true,
+  watermarkModules: ['exam', 'results', 'documents', 'classes', 'dashboard'],
+};
 
 const DynamicWatermark: React.FC<DynamicWatermarkProps> = ({
   module = 'general',
@@ -203,15 +155,23 @@ const DynamicWatermark: React.FC<DynamicWatermarkProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { profile, orgName: resolvedOrgName } = useSecurityContext();
+  const authorized = profile?.role === 'answerer' && profile.watermarkEnabled !== false;
 
   // Admin-controlled visibility: null = pending first check, true/false = known state
   const [isWatermarkActive, setIsWatermarkActive] = useState<boolean | null>(null);
 
   // Fetch security config on mount and every 5s to respond to admin toggles quickly
   useEffect(() => {
+    if (!authorized) return;
     let cancelled = false;
+    let config = DEFAULT_CONFIG;
     const loadConfig = async () => {
-      const config = await fetchSecurityConfig();
+      try {
+        const response = await apiGet<PublicSecurityConfig>('/public/security/config');
+        if (Array.isArray(response.watermarkModules)) config = response;
+      } catch {
+        // Continue with the last policy for this session.
+      }
       if (cancelled) return;
 
       // Master switch: If master watermark toggle is OFF, immediately disable
@@ -237,21 +197,19 @@ const DynamicWatermark: React.FC<DynamicWatermarkProps> = ({
     loadConfig();
     // Poll every 5s so admin disable takes effect within 5 seconds
     const pollInterval = setInterval(() => {
-      _lastConfigFetch = 0; // force cache bypass
-      loadConfig();
-    }, CONFIG_CACHE_TTL_MS);
+      if (!document.hidden) void loadConfig();
+    }, CONFIG_POLL_MS);
 
     return () => {
       cancelled = true;
       clearInterval(pollInterval);
     };
-  }, [module]);
+  }, [authorized, module, profile?.sessionId]);
 
   const resolvedColor = colorProp || profile?.tenant?.watermarkColor || profile?.tenant?.primaryColor || '#1a1a2e';
   const userId = profile?.userId || '';
   const studentName = profile?.name || '';
   const sessionId = profile?.sessionId || '';
-  const authorized = profile?.role === 'answerer' && profile.watermarkEnabled !== false;
 
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;

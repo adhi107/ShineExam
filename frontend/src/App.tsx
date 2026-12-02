@@ -8,11 +8,11 @@ import { useSecurityContext } from './security';
 import type { AuthenticatedProfile } from './security/SecurityContext';
 import { useInactivityLogout } from './hooks/useInactivityLogout';
 import { TenantProvider, useTenant } from './context/TenantContext';
-import { apiGet, apiPost, clearApiCache } from './services/api';
+import { ApiError, apiGet, apiPost, clearApiCache, SESSION_ENDED_EVENT } from './services/api';
 import './App.css';
 import './CardMotion.css';
 
-function AccountSuspendedPage({ onLogout }: { onLogout: () => void }) {
+function SessionDeniedPage({ message, onLogout }: { message: string; onLogout: () => void }) {
   return (
     <div style={{
       position: 'fixed',
@@ -40,7 +40,7 @@ function AccountSuspendedPage({ onLogout }: { onLogout: () => void }) {
       }}>
         <div style={{ fontSize: '3.5rem', marginBottom: '1rem' }}>🚫</div>
         <h2 style={{ fontSize: '1.75rem', fontWeight: 800, color: '#ef4444', margin: '0 0 1rem 0' }}>
-          ACCOUNT SUSPENDED
+          Unable to restore session
         </h2>
         <div style={{
           fontSize: '1.15rem',
@@ -52,11 +52,8 @@ function AccountSuspendedPage({ onLogout }: { onLogout: () => void }) {
           padding: '16px 20px',
           margin: '1.25rem 0',
         }}>
-          Your account is suspended. Contact the admin for unblock.
+          {message}
         </div>
-        <p style={{ fontSize: '0.9rem', color: 'rgba(255,255,255,0.8)', lineHeight: 1.6, margin: '1rem 0 1.5rem 0' }}>
-          A critical security policy violation (unauthorized screenshot or screen capture) was recorded. Your exam access has been terminated and your account is permanently blocked.
-        </p>
         <button
           type="button"
           onClick={onLogout}
@@ -80,9 +77,7 @@ function AccountSuspendedPage({ onLogout }: { onLogout: () => void }) {
 }
 
 function MainAppRoutes() {
-  const [isSuspended, setIsSuspended] = useState<boolean>(() => {
-    return sessionStorage.getItem('account_permanently_blocked') === 'true';
-  });
+  const [sessionDenied, setSessionDenied] = useState('');
   const navigate = useNavigate();
   const { initSession, clearSession, profile } = useSecurityContext();
   const currentRole = profile?.role;
@@ -90,9 +85,17 @@ function MainAppRoutes() {
   const { loadTenantBranding } = useTenant();
   const [restoringSession, setRestoringSession] = useState(true);
 
+  const clearLocalSession = useCallback(() => {
+    clearSession();
+    clearApiCache();
+    sessionStorage.removeItem('userId');
+    sessionStorage.removeItem('role');
+  }, [clearSession]);
+
   useEffect(() => {
+    sessionStorage.removeItem('account_permanently_blocked');
     if (localStorage.getItem('shine_signed_out') === 'true') {
-      clearSession();
+      clearLocalSession();
       setRestoringSession(false);
       return;
     }
@@ -100,8 +103,6 @@ function MainAppRoutes() {
     apiGet<{ user: AuthenticatedProfile }>('/auth/session', { bypassCache: true })
       .then(async ({ user }) => {
         if (cancelled) return;
-        sessionStorage.removeItem('account_permanently_blocked');
-        setIsSuspended(false);
         sessionStorage.setItem('userId', user.userId);
         sessionStorage.setItem('role', user.role);
         sessionStorage.setItem('tenantId', user.tenantId);
@@ -112,16 +113,26 @@ function MainAppRoutes() {
         initSession(user);
         await loadTenantBranding(user.role === 'super_admin' ? undefined : user.tenantId);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (cancelled) return;
-        clearSession();
-        clearApiCache();
-        sessionStorage.removeItem('userId');
-        sessionStorage.removeItem('role');
+        clearLocalSession();
+        if (error instanceof ApiError && error.status === 403) {
+          setSessionDenied(error.message);
+        }
       })
       .finally(() => { if (!cancelled) setRestoringSession(false); });
     return () => { cancelled = true; };
-  }, [loadTenantBranding, initSession, clearSession]);
+  }, [loadTenantBranding, initSession, clearLocalSession]);
+
+  useEffect(() => {
+    const onSessionEnded = () => {
+      clearLocalSession();
+      sessionStorage.setItem('shine_session_expired', 'true');
+      navigate('/login', { replace: true });
+    };
+    window.addEventListener(SESSION_ENDED_EVENT, onSessionEnded);
+    return () => window.removeEventListener(SESSION_ENDED_EVENT, onSessionEnded);
+  }, [clearLocalSession, navigate]);
 
   useEffect(() => {
     if (!profile || profile.role === 'super_admin') return;
@@ -136,30 +147,10 @@ function MainAppRoutes() {
     };
   }, [loadTenantBranding, profile]);
 
-  // Restore session and verify candidate account status on load/refresh.
-  useEffect(() => {
-    const isBlockedFlag = sessionStorage.getItem('account_permanently_blocked') === 'true';
-    if (isBlockedFlag) {
-      setIsSuspended(true);
-      return;
-    }
-
-    if (currentRole === 'answerer' && currentUser) {
-      apiGet<{ tests?: any[] }>(`/answerer/tests?userId=${encodeURIComponent(currentUser)}`)
-        .catch((err: any) => {
-          if (err?.message && (err.message.includes('suspended') || err.message.includes('blocked'))) {
-            sessionStorage.setItem('account_permanently_blocked', 'true');
-            setIsSuspended(true);
-          }
-        });
-    }
-  }, [currentRole, currentUser]);
-
   const handleLogin = (user: AuthenticatedProfile) => {
     const { role, userId, sessionId } = user;
     localStorage.removeItem('shine_signed_out');
-    sessionStorage.removeItem('account_permanently_blocked');
-    setIsSuspended(false);
+    setSessionDenied('');
     sessionStorage.setItem('role', role);
     sessionStorage.setItem('userId', userId);
     if (sessionId) {
@@ -179,12 +170,11 @@ function MainAppRoutes() {
   const handleLogout = useCallback(() => {
     localStorage.setItem('shine_signed_out', 'true');
     void apiPost('/auth/logout', {}).catch(console.error);
-    clearApiCache();
-    clearSession();
+    clearLocalSession();
     sessionStorage.clear();
-    setIsSuspended(false);
+    setSessionDenied('');
     navigate('/login');
-  }, [clearSession, navigate]);
+  }, [clearLocalSession, navigate]);
 
   useEffect(() => {
     if (!profile?.expiresAt) return;
@@ -210,8 +200,8 @@ function MainAppRoutes() {
 
   if (restoringSession) return <div role="status" style={{ padding: 24 }}>Loading examination portal…</div>;
 
-  if (isSuspended) {
-    return <AccountSuspendedPage onLogout={handleLogout} />;
+  if (sessionDenied) {
+    return <SessionDeniedPage message={sessionDenied} onLogout={handleLogout} />;
   }
 
   const getDefaultRoute = () => {

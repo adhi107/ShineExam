@@ -3,6 +3,8 @@ import io
 from datetime import datetime
 from uuid import uuid4
 
+import pytest
+
 
 def test_platform_logs_and_audit_history_use_verified_tenant_and_ist(real_system, tmp_path):
     from utils.error_diagnostics import ErrorJournal
@@ -93,32 +95,36 @@ def test_module_switches_apply_only_to_the_selected_organization(real_system):
     assert client.get(routes["enrollment"], headers=admin_a).status_code == 200
 
 
-def test_capture_reports_follow_tenant_policy_and_retry_only_counts_once(real_system):
+@pytest.mark.parametrize("capture", ["screenshot_shortcut", "recording_detected"])
+def test_capture_reports_follow_tenant_policy_and_retry_only_counts_once(real_system, capture):
     system = real_system
     system.db.system_settings.insert_one({"tenantId": "A", "type": "security_config",
                                          "screenshotAllowedAttempts": 2, "screenshotProtectedModules": ["exam"]})
-    system.db.organizations.update_one({"tenantId": "A"}, {"$set": {"securityPolicy.blockOnScreenRecord": False}})
     client = system.app.test_client()
     student = system.login()
     admin = system.login("admin-a")
     path = "/api/security/violation/block"
     def report(headers=student, **fields):
-        return client.post(path, headers=headers, json={"reason": "screenshot", "module": "exam",
+        return client.post(path, headers=headers, json={"reason": capture, "module": "exam",
                                                         "eventId": str(uuid4()), **fields})
 
     assert report(admin).status_code == 403
     assert report(userId="student-b").status_code == 403
     assert report(sessionId="different-session").status_code == 403
     assert report(module="results").json == {"blocked": False, "warned": False}
+    for reason in ("screenshot", "screenshot_attempt", "recording"):
+        warning = report(reason=reason)
+        assert warning.json["warningOnly"] and not warning.json["blocked"]
+    assert client.get("/api/auth/session", headers=student).status_code == 200
+
     event = str(uuid4())
     warning = report(eventId=event)
     assert warning.status_code == 200 and warning.json["attempt"] == 1 and not warning.json["blocked"]
     assert report(eventId=event).json == warning.json
-    recording = report(reason="recording")
-    assert recording.json["warningOnly"] and not recording.json["blocked"]
     blocked = report()
     assert blocked.status_code == 200 and blocked.json["blocked"]
-    assert system.db.security_violations.count_documents({"tenantId": "A"}) == 3
+    assert system.db.security_violations.count_documents({"tenantId": "A"}) == 5
     assert system.db.users.find_one({"userId": "student-a"})["isActive"] is False
     assert system.db.users.find_one({"userId": "student-b"})["isActive"] is True
     assert client.get("/api/answerer/tests", headers=student).status_code == 401
+    assert client.get("/api/auth/session", headers=admin).status_code == 200

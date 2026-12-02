@@ -120,7 +120,7 @@ def get_violations():
         # To avoid double-counting block events already in security_violations:
         sv_screenshot_count = db.security_violations.count_documents({
             "userId": uid,
-            "type": {"$in": ["screenshot"]}
+            "type": {"$in": ["screenshot", "screenshot_attempt"]}
         })
         sv_recording_count = db.security_violations.count_documents({
             "userId": uid,

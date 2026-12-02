@@ -404,7 +404,7 @@ const AdminSecurityControls: React.FC = () => {
                 {/* Screenshot Attempt Threshold */}
                 {settings.strictScreenshotLock && (
                   <div className="sec-config-section sec-attempt-threshold">
-                    <label className="sec-field-label">Screenshot Attempt Threshold Before Account Block</label>
+                    <label className="sec-field-label">Capture Threshold Before Account Block</label>
                     <p className="sec-info-text" style={{ marginBottom: "12px" }}>
                       Configure how many capture attempts a candidate is allowed before their account is permanently blocked.
                       Set to <strong>1 Attempt</strong> for instant blocking (strictest) or allow a grace period.
@@ -426,11 +426,11 @@ const AdminSecurityControls: React.FC = () => {
                     <div className="attempt-threshold-summary">
                       {settings.screenshotAllowedAttempts === 1 ? (
                         <span className="threshold-status-strict">
-                          <strong>Instant Block:</strong> Any screenshot attempt permanently blocks the account immediately.
+                          <strong>Instant Block:</strong> The first detected screenshot shortcut or screen recording in protected student content blocks the account.
                         </span>
                       ) : (
                         <span className="threshold-status-warning">
-                          <strong>Grace Mode:</strong> Candidates receive {settings.screenshotAllowedAttempts - 1} warning(s) before permanent block on attempt {settings.screenshotAllowedAttempts}.
+                          <strong>Grace Mode:</strong> Students receive {settings.screenshotAllowedAttempts - 1} warning(s) before reaching the threshold for that capture type.
                         </span>
                       )}
                     </div>

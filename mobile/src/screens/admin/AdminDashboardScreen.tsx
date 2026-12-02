@@ -1766,7 +1766,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               <View style={[styles.securityRow, { marginTop: 14 }]}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.fieldLabel}>Anti-Screen Capture Protection</Text>
-                  <Text style={styles.recordSub}>Flag and suspend users attempting screenshots or screen recording</Text>
+                  <Text style={styles.recordSub}>Apply the capture policy in protected student content</Text>
                 </View>
                 <Switch
                   value={securitySettings.antiScreenshot ?? true}

@@ -72,17 +72,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const restoreSession = async () => {
       try {
-        const [savedUserId, savedRole, savedSuspended, savedToken] = await Promise.all([
+        const [savedUserId, savedRole, savedToken] = await Promise.all([
           Storage.getItem<string>(StorageKeys.USER_ID),
           Storage.getItem<string>(StorageKeys.USER_ROLE),
-          Storage.getItem<string>(StorageKeys.SUSPENDED_FLAG),
           Storage.getItem<string>(StorageKeys.USER_TOKEN),
         ]);
 
-        if (savedSuspended === "true") {
-          setIsSuspended(true);
-          setSuspensionReason("Security Policy Violation: Account suspended.");
-        }
+        await Storage.removeItem(StorageKeys.SUSPENDED_FLAG);
 
         if (savedUserId && savedRole && savedToken) {
           const response = await apiClient.get<{ user: UserSession }>('/auth/session', undefined, { bypassCache: true });

@@ -29,6 +29,19 @@ interface UseScreenProtectionOptions {
   onPrintScreenAttempt?: () => void;
 }
 
+const reportedDisplayTracks = new WeakSet<MediaStreamTrack>();
+
+function isLiveDisplayTrack(track: MediaStreamTrack) {
+  const { displaySurface: surface } = track.getSettings() as MediaTrackSettings & { displaySurface?: string };
+  return track.readyState === 'live' && (surface === 'browser' || surface === 'window' || surface === 'monitor');
+}
+
+function reportDisplayTracks(tracks: MediaStreamTrack[], onCapture?: () => void) {
+  if (!onCapture || !tracks.some(track => !reportedDisplayTracks.has(track))) return;
+  tracks.forEach(track => reportedDisplayTracks.add(track));
+  onCapture();
+}
+
 /** Flash a solid black overlay for `ms` milliseconds to dirty the captured frame. */
 function flashBlackOverlay(ms = 800): void {
   const existing = document.getElementById('shine-prtsc-flash');
@@ -224,7 +237,7 @@ export function useScreenProtection(
     if (!enableCaptureProtection) return;
     let printScreenDown = false;
     const handleKey = (event: KeyboardEvent) => {
-      if (!event.isTrusted || event.repeat) return;
+      if (!event.isTrusted || event.repeat || document.hidden || !document.hasFocus()) return;
       const key = event.key.toLowerCase();
       const printScreen = event.code === "PrintScreen" || key === "printscreen" || key === "snapshot";
       const snippingTool = event.metaKey && event.shiftKey && event.code === "KeyS";
@@ -258,18 +271,21 @@ export function useScreenProtection(
   useEffect(() => {
     if (!enableCaptureProtection || !navigator.mediaDevices) return;
 
-    const originalGetDisplayMedia =
-      navigator.mediaDevices.getDisplayMedia?.bind(navigator.mediaDevices);
+    const originalGetDisplayMedia = navigator.mediaDevices.getDisplayMedia;
 
     if (!originalGetDisplayMedia) return;
 
-    navigator.mediaDevices.getDisplayMedia = async (
+    let disposed = false;
+    const guardedGetDisplayMedia = async (
       constraints?: DisplayMediaStreamOptions
     ): Promise<MediaStream> => {
-      const stream = await originalGetDisplayMedia(constraints);
+      const startedInPage = !document.hidden && document.hasFocus();
+      const stream = await originalGetDisplayMedia.call(navigator.mediaDevices, constraints);
+      const displayTracks = stream.getVideoTracks().filter(isLiveDisplayTrack);
+      if (disposed || !startedInPage || document.hidden || !displayTracks.length) return stream;
       streamTrackerRef.current = stream;
       setIsScreenSharing(true);
-      onScreenShareStart?.();
+      reportDisplayTracks(displayTracks, onScreenShareStart);
 
       stream.getTracks().forEach((track) => {
         track.addEventListener('ended', () => {
@@ -285,11 +301,14 @@ export function useScreenProtection(
       return stream;
     };
 
+    navigator.mediaDevices.getDisplayMedia = guardedGetDisplayMedia;
     return () => {
-      if (originalGetDisplayMedia) {
+      disposed = true;
+      if (navigator.mediaDevices.getDisplayMedia === guardedGetDisplayMedia) {
         navigator.mediaDevices.getDisplayMedia = originalGetDisplayMedia;
       }
       streamTrackerRef.current?.getTracks().forEach((t) => t.stop());
+      streamTrackerRef.current = null;
     };
   }, [enableCaptureProtection, onScreenShareStart, onScreenShareStop]);
 
@@ -302,18 +321,12 @@ export function useScreenProtection(
 
     class PatchedMediaRecorder extends OriginalMediaRecorder {
       constructor(stream: MediaStream, options?: MediaRecorderOptions) {
-        // Check if any track comes from a screen capture (display surface)
-        const hasScreenTrack = stream.getVideoTracks().some((t) => {
-          const settings = t.getSettings();
-          return (settings as any).displaySurface !== undefined;
-        });
         super(stream, options);
-        if (hasScreenTrack) {
-          // Notify that screen recording started
-          setIsScreenSharing(true);
-          onScreenShareStart?.();
-          // Stop recording immediately
-          stream.getVideoTracks().forEach((track) => track.stop());
+        const displayTracks = stream.getVideoTracks().filter(isLiveDisplayTrack);
+        if (displayTracks.length) {
+          if (!document.hidden && document.hasFocus()) reportDisplayTracks(displayTracks, onScreenShareStart);
+          displayTracks.forEach(track => track.stop());
+          setIsScreenSharing(false);
           throw new DOMException('Screen recording is disabled for protected content', 'NotAllowedError');
         }
       }

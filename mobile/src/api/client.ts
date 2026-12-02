@@ -121,15 +121,8 @@ axiosInstance.interceptors.response.use(
     const data = error?.response?.data;
     const message = data?.error || data?.message || error.message || "Network request failed";
 
-    // Handle 403 Suspension / Security Block
-    const isSuspended =
-      Boolean(data?.blocked) ||
-      (status === 403 &&
-        (message.toLowerCase().includes("suspended") ||
-          message.toLowerCase().includes("blocked") ||
-          message.toLowerCase().includes("screenshot") ||
-          message.toLowerCase().includes("recording") ||
-          message.toLowerCase().includes("expired")));
+    const isSuspended = status === 403 && data?.blocked === true &&
+      ["security_violation_screenshot", "security_violation_recording"].includes(data?.statusReason);
 
     if (isSuspended) {
       await Storage.setItem(StorageKeys.SUSPENDED_FLAG, "true");
@@ -139,7 +132,7 @@ axiosInstance.interceptors.response.use(
     }
 
     // Handle 401 Unauthorized
-    if (status === 401) {
+    if (status === 401 && !["/auth/login", "/auth/session", "/auth/logout"].includes(error.config?.url)) {
       if (onUnauthorizedCallback) {
         onUnauthorizedCallback();
       }

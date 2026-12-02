@@ -2,16 +2,14 @@
  * SensitiveContent
  * ─────────────────
  * Full-protection wrapper:
- * On screenshot or screen recording violation:
+ * Reports screenshot shortcuts and browser recording in protected student content.
  *  1. Checks if current module is enabled in screenshotProtectedModules.
  *  2. Calls backend /security/violation/block.
- *  3. If backend returns blocked=true  → full suspension screen (permanent).
- *  4. If backend returns warned=true   → in-screen warning banner (grace attempt),
- *     candidate can continue until the threshold is reached.
- *  5. Respects strictScreenshotLock: if disabled, shows a soft warning only.
+ *  3. Shows a warning or suspension according to the server's policy decision.
  */
 
 import React, { useRef, useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useScreenProtection } from './useScreenProtection';
 import { useVideoOverlayProtection } from './useVideoOverlayProtection';
 import { useSecurityContext } from './SecurityContext';
@@ -46,12 +44,10 @@ interface SensitiveContentProps {
 interface ViolationResult {
   blocked: boolean;
   warned: boolean;
-  warningOnly?: boolean;
-  attempt: number;
-  allowedAttempts: number;
-  remainingAttempts: number;
   message: string;
 }
+
+type CaptureSignal = 'screenshot_shortcut' | 'recording_detected';
 
 const SensitiveContent: React.FC<SensitiveContentProps> = ({
   children,
@@ -72,27 +68,21 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
   exemptOnSubmit = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
   const { userId: ctxUserId, profile, clearSession } = useSecurityContext();
   const userId = userIdProp || ctxUserId || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('userId') || '' : '');
 
   // === Dynamic Module Protection Status ===
-  const [isModuleProtected, setIsModuleProtected] = useState<boolean>(true);
+  const [protectedByPolicy, setProtectedByPolicy] = useState(true);
+  const [preventRecording, setPreventRecording] = useState(true);
+  const isStudent = profile?.role === 'answerer';
+  const isModuleProtected = isStudent && protectedByPolicy;
   const [policyLoaded, setPolicyLoaded] = useState(false);
   const [reportError, setReportError] = useState(false);
-
-  // === Suspension state (permanent block) ===
-  const [isPermanentlySuspended, setIsPermanentlySuspended] = useState<boolean>(false);
-  const [suspensionReason, setSuspensionReason] = useState<string>('');
+  const [suspension, setSuspension] = useState('');
 
   // === Warning state (grace period — threshold not reached yet) ===
-  const [warningBanner, setWarningBanner] = useState<{
-    visible: boolean;
-    attempt: number;
-    allowedAttempts: number;
-    remainingAttempts: number;
-    warningOnly?: boolean;
-    message: string;
-  } | null>(null);
+  const [warning, setWarning] = useState('');
 
   // Track in-flight calls to avoid duplicate rapid triggers
   const violationInFlightRef = useRef<boolean>(false);
@@ -103,13 +93,15 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
   }, [isModuleProtected]);
 
   useEffect(() => {
+    if (!isStudent) return;
     let disposed = false;
     setPolicyLoaded(false);
     const loadPolicy = async () => {
       try {
-        const policy = await apiGet<{ screenshotProtectedModules: string[] }>('/public/security/config', { bypassCache: true });
+        const policy = await apiGet<{ screenshotProtectedModules: string[]; blockOnScreenRecord?: boolean }>('/public/security/config', { bypassCache: true });
         if (disposed) return;
-        setIsModuleProtected(policy.screenshotProtectedModules.includes(module));
+        setProtectedByPolicy(policy.screenshotProtectedModules.includes(module));
+        setPreventRecording(policy.blockOnScreenRecord !== false);
         setPolicyLoaded(true);
       } catch {
         if (!disposed) setPolicyLoaded(false);
@@ -117,9 +109,9 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
     };
     void loadPolicy();
     return () => { disposed = true; };
-  }, [module, profile?.sessionId]);
+  }, [isStudent, module, profile?.sessionId]);
 
-  const callViolationBlock = useCallback(async (reason: 'screenshot' | 'recording'): Promise<ViolationResult | null> => {
+  const reportCapture = useCallback(async (reason: CaptureSignal): Promise<ViolationResult | null> => {
     if (profile?.role !== 'answerer' || !profile.sessionId) return null;
     try {
       const response = await fetch(buildUrl('/security/violation/block'), {
@@ -132,52 +124,43 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
         keepalive: true,
       });
       const result = await response.json();
-      if (response.ok || (response.status === 403 && result.blocked === true)) return result as ViolationResult;
+      if (response.ok) return result as ViolationResult;
     } catch {
       return null;
     }
     return null;
   }, [module, profile]);
 
-  const triggerViolation = useCallback(async (reason: 'screenshot' | 'recording') => {
+  const triggerViolation = useCallback(async (reason: CaptureSignal) => {
     // Exempt if user is submitting the exam
     if (exemptOnSubmit) return;
 
     // If this module is not in the protected list, bypass
-    if (!isModuleProtected || !policyLoaded || profile?.role !== 'answerer') return;
+    if (!isModuleProtected || !policyLoaded || document.hidden) return;
+    if (reason === 'screenshot_shortcut' && !document.hasFocus()) return;
 
     // Avoid duplicate rapid calls
-    if (violationInFlightRef.current || isPermanentlySuspended) return;
+    if (violationInFlightRef.current || suspension) return;
     violationInFlightRef.current = true;
     setReportError(false);
 
     try {
-      const result = await callViolationBlock(reason);
-      if (result && result.blocked) {
-        setIsPermanentlySuspended(true);
-        setSuspensionReason(reason);
-        sessionStorage.setItem('account_permanently_blocked', 'true');
-        setWarningBanner(null);
-      } else if (result && result.warned) {
-        setWarningBanner({
-          visible: true,
-          attempt: result.attempt,
-          allowedAttempts: result.allowedAttempts,
-          remainingAttempts: result.remainingAttempts,
-          warningOnly: result.warningOnly,
-          message: result.message,
-        });
-        setTimeout(() => setWarningBanner(null), 8000);
+      const result = await reportCapture(reason);
+      if (result?.blocked) {
+        setSuspension(result.message || 'Your account is suspended. Contact your administrator.');
+      } else if (result?.warned) {
+        setWarning(result.message);
+        setTimeout(() => setWarning(''), 8000);
       } else if (!result) {
         setReportError(true);
       }
     } finally {
       setTimeout(() => { violationInFlightRef.current = false; }, 2000);
     }
-  }, [exemptOnSubmit, isModuleProtected, isPermanentlySuspended, policyLoaded, profile?.role, callViolationBlock]);
+  }, [exemptOnSubmit, isModuleProtected, policyLoaded, reportCapture, suspension]);
 
-  const reportScreenshot = useCallback(() => { void triggerViolation('screenshot'); }, [triggerViolation]);
-  const reportRecording = useCallback(() => { void triggerViolation('recording'); }, [triggerViolation]);
+  const reportScreenshot = useCallback(() => { void triggerViolation('screenshot_shortcut'); }, [triggerViolation]);
+  const reportRecording = useCallback(() => { void triggerViolation('recording_detected'); }, [triggerViolation]);
 
   const {
     isPageHidden,
@@ -192,9 +175,9 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
     // Enable blur detection only when the module is actively protected
     enableBlurDetection: isModuleProtected && !exemptOnSubmit,
     // Block MediaRecorder-based screen recording
-    blockMediaRecorder: isModuleProtected && !exemptOnSubmit,
+    blockMediaRecorder: isModuleProtected && preventRecording && !exemptOnSubmit,
     onPrintScreenAttempt: reportScreenshot,
-    onScreenShareStart: reportRecording,
+    onScreenShareStart: policyLoaded ? reportRecording : undefined,
   });
 
   // Hardware GPU video overlay
@@ -213,16 +196,9 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
     }
   }, [isPageHidden, isWindowBlurred, isScreenSharing]);
 
-  // Distinguish permanent suspension from temporary window blur / tab hidden pause
-  const isTemporarilyShielded = !isPermanentlySuspended && !userDismissedShield && (shouldShieldShare || shouldHideTab || shouldHideBlur);
-  const isBlurred             = !isPermanentlySuspended && shouldBlurTab && !isTemporarilyShielded;
-  const isShielded            = isPermanentlySuspended || isTemporarilyShielded;
-
-  const handleExitToLogin = () => {
-    clearSession();
-    sessionStorage.clear();
-    window.location.href = '/login';
-  };
+  const isTemporarilyShielded = !userDismissedShield && (shouldShieldShare || shouldHideTab || shouldHideBlur);
+  const isShielded = Boolean(suspension) || isTemporarilyShielded;
+  const isBlurred = shouldBlurTab && !isShielded;
 
   const wrapperClasses = [
     'shine-sensitive-content',
@@ -272,9 +248,8 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
         <div className="shine-anti-capture-layer" aria-hidden="true" />
       )}
 
-      {/* ── Warning Banner (Grace period — threshold NOT yet reached) ── */}
       {reportError && <p className="shine-capture-report-error" role="status">The capture report could not be saved. Check your connection.</p>}
-      {!isPermanentlySuspended && warningBanner?.visible && (
+      {!suspension && warning && (
         <div className="shine-violation-warning-banner" role="alert">
           <div className="shine-violation-warning-inner">
             <div className="shine-violation-warning-icon" aria-hidden="true">
@@ -284,17 +259,13 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
               </svg>
             </div>
             <div className="shine-violation-warning-text">
-              <strong>Capture warning{!warningBanner.warningOnly && ` — Attempt ${warningBanner.attempt} of ${warningBanner.allowedAttempts}`}</strong>
-              <span>
-                {warningBanner.warningOnly ? warningBanner.message : warningBanner.remainingAttempts > 0
-                  ? `${warningBanner.remainingAttempts} attempt${warningBanner.remainingAttempts !== 1 ? 's' : ''} remaining before your account is permanently blocked.`
-                  : 'This was your final warning. Next attempt will permanently block your account.'}
-              </span>
+              <strong>Capture warning</strong>
+              <span>{warning}</span>
             </div>
             <button
               type="button"
               className="shine-violation-warning-close"
-              onClick={() => setWarningBanner(null)}
+              onClick={() => setWarning('')}
               aria-label="Dismiss warning"
             >
               &#x2715;
@@ -303,68 +274,23 @@ const SensitiveContent: React.FC<SensitiveContentProps> = ({
         </div>
       )}
 
-      {/* ── PERMANENT SUSPENSION MODAL (Strict backend block only) ── */}
-      {isPermanentlySuspended && (
-        <div className="shine-screen-shield shine-screen-suspended-backdrop" role="alert" aria-live="assertive">
+      {suspension && (
+        <div className="shine-screen-shield shine-screen-suspended-backdrop" role="alert">
           <div className="shine-screen-shield__inner shine-suspended-modal-card">
-            {/* Threat Header Strip */}
-            <div className="shine-threat-header">
-              <span className="shine-threat-header-tag">Security Violation Detected</span>
-            </div>
-
-            <div className="shine-modal-body">
-              {/* Icon */}
-              <div className="shine-screen-shield__icon" aria-hidden="true">
-                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                  <line x1="12" y1="9" x2="12" y2="13"/>
-                  <line x1="12" y1="17" x2="12.01" y2="17"/>
-                </svg>
-              </div>
-
-              <h2 className="shine-suspended-title">Account Suspended</h2>
-              <p className="shine-suspended-subtitle">Your access has been permanently revoked</p>
-
-              <div className="shine-suspended-highlight-msg">
-                Your account is suspended due to a security policy violation. Please contact your administrator to request an account unblock.
-              </div>
-
-              <div className="shine-lock-note-box">
-                <strong>Reason for Suspension</strong>
-                {suspensionReason === 'recording'
-                  ? 'Screen recording or screen sharing activity was detected during an active exam session. This is a strict violation of the exam integrity policy.'
-                  : 'An unauthorized screenshot attempt was detected during an active exam session. This is a strict violation of the exam integrity policy.'}
-                {' '}Your exam session has been immediately terminated and this incident has been logged.
-              </div>
-
-              <div className="shine-shield-action-box">
-                <button
-                  type="button"
-                  className="shine-shield-unlock-btn"
-                  onClick={handleExitToLogin}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
-                    <polyline points="16 17 21 12 16 7"/>
-                    <line x1="21" y1="12" x2="9" y2="12"/>
-                  </svg>
-                  Exit to Login
-                </button>
-              </div>
-            </div>
-
-            <div className="shine-modal-footer-meta">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-              </svg>
-              Incident ID: {(sessionStorage.getItem('securitySessionId') || 'N/A').slice(0, 12).toUpperCase()}
-            </div>
+            <h2 className="shine-suspended-title">Account Suspended</h2>
+            <p className="shine-suspended-highlight-msg">{suspension}</p>
+            <button type="button" className="shine-shield-unlock-btn" onClick={() => {
+              clearSession();
+              sessionStorage.removeItem('userId');
+              sessionStorage.removeItem('role');
+              navigate('/login', { replace: true });
+            }}>Exit to Login</button>
           </div>
         </div>
       )}
 
       {/* ── TEMPORARY TAB-AWAY / WINDOW-BLUR PAUSE SHIELD (Non-blocking) ── */}
-      {!isPermanentlySuspended && isTemporarilyShielded && (
+      {!suspension && isTemporarilyShielded && (
         <div
           className="shine-screen-shield shine-temporary-pause-backdrop"
           role="alert"

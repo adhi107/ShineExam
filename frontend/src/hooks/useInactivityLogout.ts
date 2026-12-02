@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useRef, useCallback } from 'react';
-import { API_BASE } from '../services/api';
+import { apiGet } from '../services/api';
 
 interface InactivityOptions {
   onLogout: () => void;
@@ -21,13 +21,11 @@ export function useInactivityLogout({ onLogout, isLoggedIn }: InactivityOptions)
 
   // Fetch active tenant-specific auto-logout configuration
   useEffect(() => {
-    const activeTenantId = (typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem('activeTenantId') || sessionStorage.getItem('tenantId')) : null) || 'default';
-    const headers: Record<string, string> = {};
-    if (activeTenantId) headers['X-Tenant-Id'] = activeTenantId;
-
-    fetch(`${API_BASE}/public/security/config?tenantId=${encodeURIComponent(activeTenantId)}`, { headers })
-      .then((res) => res.json())
+    if (!isLoggedIn) return;
+    let cancelled = false;
+    apiGet<{ autoLogoutMinutes?: number; autoLogoutEnabled?: boolean }>('/public/security/config')
       .then((data) => {
+        if (cancelled) return;
         if (typeof data.autoLogoutMinutes === 'number') {
           idleMinutesRef.current = data.autoLogoutMinutes;
         }
@@ -38,6 +36,7 @@ export function useInactivityLogout({ onLogout, isLoggedIn }: InactivityOptions)
       .catch(() => {
         // Fallback default 15 minutes
       });
+    return () => { cancelled = true; };
   }, [isLoggedIn]);
 
   const resetTimer = useCallback(() => {

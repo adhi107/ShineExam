@@ -61,6 +61,28 @@ def test_real_login_and_tenant_scope(real_system):
     assert s.app.test_client().get("/api/admin/exams", headers=s.login()).status_code == 403
 
 
+def test_session_refresh_uses_signed_identity_instead_of_stale_browser_state(real_system):
+    from utils.cache import set_cached_user_status, invalidate_user_cache
+
+    system = real_system
+    client = system.app.test_client()
+    for username, tenant, role in (("admin-a", "A", "admin"), ("test-root", "global", "super_admin"),
+                                   ("student-a", "A", "answerer")):
+        headers = system.login(username, tenant)
+        set_cached_user_status(username, {"isActive": False, "statusReason": "security_violation_screenshot"})
+        try:
+            response = client.get("/api/auth/session", headers={
+                **headers, "X-User-Id": "different-user", "X-User-Role": "answerer", "X-Tenant-Id": "B",
+            })
+            assert response.status_code == 200
+            assert response.json["user"]["role"] == role
+            assert response.json["user"]["tenantId"] == tenant
+            if role == "answerer":
+                assert client.get("/api/answerer/tests", headers=headers, query_string={"userId": username}).status_code == 200
+        finally:
+            invalidate_user_cache(username)
+
+
 def test_persisted_signing_key_allows_legacy_login(real_system, monkeypatch, tmp_path):
     from config.session_secret import configure_session_secret
 

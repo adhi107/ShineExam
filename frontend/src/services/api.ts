@@ -73,19 +73,30 @@ export function getAuthHeaders(): Record<string, string> {
   return headers;
 }
 
-let isAlertingSuspension = false;
+export const SESSION_ENDED_EVENT = "shine:session-ended";
+
+export class ApiError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+  }
+}
+
+async function fetchApi(url: string, options: RequestInit): Promise<Response> {
+  const sessionId = sessionStorage.getItem("securitySessionId");
+  const response = await fetch(url, { ...options, credentials: "include" });
+  const path = new URL(url, window.location.href).pathname;
+  if (response.status === 401 && sessionId && sessionId === sessionStorage.getItem("securitySessionId") &&
+      !["/api/auth/login", "/api/auth/session", "/api/auth/logout"].includes(path)) {
+    window.dispatchEvent(new Event(SESSION_ENDED_EVENT));
+  }
+  return response;
+}
 
 async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
-    if (res.status === 401 && !res.url.includes('/auth/login') && !res.url.includes('/auth/session')) {
-      clearApiCache();
-      sessionStorage.clear();
-      window.location.assign('/login');
-    }
     let message = "Request failed";
-    let isBlocked = false;
     try {
-      const body = await res.json();
+      const body = await res.clone().json();
       let rawMsg = body.error || body.message || message;
       if (Array.isArray(rawMsg)) {
         rawMsg = rawMsg.filter(item => typeof item === "string" && item.trim().length > 0).join(" ") || "Invalid request payload";
@@ -93,24 +104,11 @@ async function handleResponse<T>(res: Response): Promise<T> {
         rawMsg = Object.values(rawMsg).filter(item => typeof item === "string" && item.trim().length > 0).join(" ") || JSON.stringify(rawMsg);
       }
       message = String(rawMsg || message);
-      isBlocked = Boolean(body.blocked || res.status === 403);
     } catch {
       const text = await res.text().catch(() => "");
       message = text || message;
-      isBlocked = res.status === 403;
     }
-
-    if (isBlocked && (message.toLowerCase().includes("suspended") || message.toLowerCase().includes("blocked") || message.toLowerCase().includes("screenshot"))) {
-      if (!isAlertingSuspension) {
-        isAlertingSuspension = true;
-        sessionStorage.clear();
-        sessionStorage.setItem("account_permanently_blocked", "true");
-        window.location.href = "/login";
-      }
-    }
-
-
-    throw new Error(message);
+    throw new ApiError(message, res.status);
   }
   return res.json();
 }
@@ -166,7 +164,7 @@ export async function apiGet<T>(url: string, options?: ApiGetOptions): Promise<T
   }
 
   // 2. Return in-flight promise if identical request is already active
-  if (!bypassCache && inFlightRequests.has(cacheKey)) {
+  if (inFlightRequests.has(cacheKey)) {
     return inFlightRequests.get(cacheKey) as Promise<T>;
   }
 
@@ -175,7 +173,7 @@ export async function apiGet<T>(url: string, options?: ApiGetOptions): Promise<T
   inFlightIds.set(cacheKey, requestId);
   const fetchPromise = (async () => {
     try {
-      const res = await fetch(fullUrl, {
+      const res = await fetchApi(fullUrl, {
         cache: bypassCache ? "no-store" : "default",
         headers: {
           ...authHeaders,
@@ -204,7 +202,7 @@ export async function apiGet<T>(url: string, options?: ApiGetOptions): Promise<T
 
 export async function apiPost<T>(url: string, body: any): Promise<T> {
   clearApiCache();
-  const res = await fetch(buildUrl(url), {
+  const res = await fetchApi(buildUrl(url), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -217,7 +215,7 @@ export async function apiPost<T>(url: string, body: any): Promise<T> {
 
 export async function apiPut<T>(url: string, body: any): Promise<T> {
   clearApiCache();
-  const res = await fetch(buildUrl(url), {
+  const res = await fetchApi(buildUrl(url), {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
@@ -230,7 +228,7 @@ export async function apiPut<T>(url: string, body: any): Promise<T> {
 
 export async function apiPatch<T>(url: string, body: any): Promise<T> {
   clearApiCache();
-  const res = await fetch(buildUrl(url), {
+  const res = await fetchApi(buildUrl(url), {
     method: "PATCH",
     headers: {
       "Content-Type": "application/json",
@@ -243,7 +241,7 @@ export async function apiPatch<T>(url: string, body: any): Promise<T> {
 
 export async function apiPostForm<T>(url: string, body: FormData): Promise<T> {
   clearApiCache();
-  const res = await fetch(buildUrl(url), {
+  const res = await fetchApi(buildUrl(url), {
     method: "POST",
     headers: {
       ...getAuthHeaders(),
@@ -255,7 +253,7 @@ export async function apiPostForm<T>(url: string, body: FormData): Promise<T> {
 
 export async function apiPutForm<T>(url: string, body: FormData): Promise<T> {
   clearApiCache();
-  const res = await fetch(buildUrl(url), {
+  const res = await fetchApi(buildUrl(url), {
     method: "PUT",
     headers: {
       ...getAuthHeaders(),
@@ -267,7 +265,7 @@ export async function apiPutForm<T>(url: string, body: FormData): Promise<T> {
 
 export async function apiDelete<T>(url: string): Promise<T> {
   clearApiCache();
-  const res = await fetch(buildUrl(url), {
+  const res = await fetchApi(buildUrl(url), {
     method: "DELETE",
     headers: {
       ...getAuthHeaders(),

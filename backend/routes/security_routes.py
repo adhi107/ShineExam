@@ -234,10 +234,13 @@ def block_user_on_violation():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify({"error": "A capture report is required"}), 400
-    reason = payload.get("reason", "screenshot")
+    reported_reason = payload.get("reason")
     module = payload.get("module")
     session_id = g.auth_session_id
-    if reason not in ("screenshot", "recording") or not isinstance(module, str):
+    detected_types = {"screenshot_shortcut": "screenshot", "recording_detected": "recording"}
+    if not isinstance(reported_reason, str) or not isinstance(module, str) or (
+        reported_reason not in detected_types and reported_reason not in ("screenshot", "screenshot_attempt", "recording")
+    ):
         return jsonify({"error": "Invalid capture type or module"}), 400
     if payload.get("sessionId") not in (None, "", session_id):
         return jsonify({"error": "Capture report session mismatch"}), 403
@@ -253,10 +256,13 @@ def block_user_on_violation():
     now = datetime.utcnow()
     user_id = user["userId"]
     student_id = str(user["_id"])
-    status_reason = "security_violation_screenshot" if reason == "screenshot" else "security_violation_recording"
-    strict = policy["blockOnScreenshot" if reason == "screenshot" else "blockOnScreenRecord"]
+    # Legacy reports did not distinguish capture signals from unverified events.
+    detected = reported_reason in detected_types
+    reason = detected_types.get(reported_reason, "screenshot_attempt" if reported_reason == "screenshot" else reported_reason)
+    status_reason = f"security_violation_{reason}"
+    strict = detected and policy["blockOnScreenshot" if reason == "screenshot" else "blockOnScreenRecord"]
     allowance = policy["screenshotAllowedAttempts"]
-    history = {"userId": user_id, "type": {"$in": ["screenshot", "recording"]}}
+    history = {"userObjectId": student_id, "type": reason, "captureDetected": detected}
     if user.get("statusReason") == "unblocked_by_admin" and isinstance(user.get("statusUpdatedAt"), datetime):
         history["recordedAt"] = {"$gte": user["statusUpdatedAt"]}
 
@@ -266,12 +272,12 @@ def block_user_on_violation():
             event_id = str(uuid.UUID(event_id))
         except (AttributeError, TypeError, ValueError):
             return jsonify({"error": "Invalid capture event ID"}), 400
-        unique = ObjectId(hashlib.sha256(f"{student_id}:{session_id}:{event_id}".encode()).digest()[:12])
+        unique = ObjectId(hashlib.sha256(f"{student_id}:{session_id}:{reported_reason}:{event_id}".encode()).digest()[:12])
         prior = db.security_violations.find_one({"_id": unique})
     else:
         unique = ObjectId()
         prior = db.security_violations.find_one({
-            **history, "type": reason, "sessionId": session_id,
+            **history, "sessionId": session_id,
             "recordedAt": {"$gte": now - timedelta(seconds=3)},
         })
 
@@ -280,7 +286,7 @@ def block_user_on_violation():
             db.security_violations.insert_one({
                 "_id": unique, "tenantId": tenant_id, "userId": user_id, "userObjectId": student_id,
                 "userName": user.get("name", user_id), "userEmail": user.get("email", ""),
-                "type": reason, "module": module, "sessionId": session_id,
+                "type": reason, "captureDetected": detected, "module": module, "sessionId": session_id,
                 "status": "reported", "recordedAt": now,
             })
         except DuplicateKeyError:
@@ -290,7 +296,7 @@ def block_user_on_violation():
 
     pending = not prior or prior.get("status") == "reported"
     attempt = db.security_violations.count_documents(history) if pending else int(prior.get("attemptNumber", 1))
-    blocked = strict and attempt >= allowance if pending else prior.get("status") == "blocked"
+    blocked = strict and (attempt >= allowance if pending else prior.get("status") == "blocked")
     if blocked and pending:
         db.users.update_one({"_id": user["_id"]}, {"$set": {
             "isActive": False, "statusReason": status_reason, "statusUpdatedAt": now,

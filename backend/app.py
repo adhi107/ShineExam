@@ -50,7 +50,6 @@ from routes.student_enrollment_engine import enrollment_bp
 from routes.current_affairs_engine import ca_engine_bp
 from utils.security import add_security_headers
 from utils.authentication import install_authentication
-from utils.cache import get_cached_user_status, set_cached_user_status
 from utils.error_diagnostics import DiagnosticsFlask, error_journal, record_api_failure, record_exception, route_template
 from utils.media_access import install_media_access
 from utils.tenant_domains import install_domain_context
@@ -196,69 +195,6 @@ def create_app() -> Flask:
     app.register_blueprint(enrollment_bp, url_prefix="/api/answerer/enrollments", name="answerer_enrollments")
     app.register_blueprint(ca_engine_bp, url_prefix="/api/admin/current-affairs")
     app.register_blueprint(ca_engine_bp, url_prefix="/api/answerer/current-affairs", name="answerer_current_affairs")
-
-    # Global firewall: If a candidate account is inactive/suspended, block all requests
-    @app.before_request
-    def global_candidate_security_gate():
-        path = request.path
-
-        # Always allow these paths without account checks
-        if (
-            path.startswith("/api/admin")
-            or path.startswith("/api/super-admin")
-            or path.startswith("/api/public")
-            or path.startswith("/api/answerer/classes/stream")
-            or path.startswith("/api/admin/videos/stream")
-            or path.startswith("/uploads")
-            or path.startswith("/api/uploads")
-            or path == "/"
-            or path == "/api/auth/login"
-            or path == "/api/security/violation/block"
-        ):
-            return None
-
-        # CRITICAL: Never block exam submission
-        if request.method == "POST" and path.startswith("/api/answerer/") and path.rstrip("/").endswith("/submit"):
-            return None
-
-        # Authentication establishes the actor; public payloads are not identities.
-        current_user = getattr(g, "current_user", None)
-        if not current_user or current_user.get("role") != "answerer":
-            return None
-        user_id = current_user.get("userId")
-        if not user_id:
-            return None
-
-        user_key = str(user_id).strip()
-        cached_info = get_cached_user_status(user_key)
-
-        if cached_info is not None:
-            if not cached_info.get("isActive", True):
-                return jsonify({
-                    "error": "Your account is suspended due to security policy violations. Contact the administrator to unblock your account.",
-                    "blocked": True,
-                    "statusReason": cached_info.get("statusReason", "")
-                }), 403
-            return None
-
-        db = get_db()
-        user = db.users.find_one(
-            {"$or": [{"userId": user_key}, {"naxUnid": user_key}], "role": "answerer"},
-            {"isActive": 1, "statusReason": 1}
-        )
-        if user:
-            is_active = bool(user.get("isActive", True))
-            status_reason = str(user.get("statusReason", ""))
-            set_cached_user_status(user_key, {"isActive": is_active, "statusReason": status_reason}, ttl_seconds=15)
-            if not is_active:
-                return jsonify({
-                    "error": "Your account is suspended due to security policy violations. Contact the administrator to unblock your account.",
-                    "blocked": True,
-                    "statusReason": status_reason
-                }), 403
-        else:
-            set_cached_user_status(user_key, {"isActive": True, "statusReason": ""}, ttl_seconds=15)
-        return None
 
     # Add security headers and log every API response to the terminal
     @app.after_request

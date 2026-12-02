@@ -143,8 +143,9 @@ def install_authentication(app):
             reason = user.get("statusReason", "")
             if reason == "validity_expired":
                 return jsonify({"error": "Your account validity has expired", "statusReason": reason}), 403
-            if str(reason).startswith("security_violation"):
-                return jsonify({"error": "Account is suspended due to a security violation", "blocked": True}), 403
+            if role == "answerer" and str(reason).startswith("security_violation"):
+                return jsonify({"error": "Account is suspended due to a security violation",
+                                "blocked": True, "statusReason": reason}), 403
             return jsonify({"error": "Account is inactive. Please contact your administrator"}), 403
         valid_until = user.get("validUntil")
         if role == "answerer" and valid_until and not final_submission:
