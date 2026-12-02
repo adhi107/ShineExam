@@ -20,7 +20,7 @@ def get_client() -> MongoClient:
             socketTimeoutMS=20000,
             connect=False,
             retryWrites=True,
-            event_listeners=[MongoErrorListener()],
+            event_listeners=[MongoErrorListener()] if settings.ERROR_LOG_ENABLED else [],
         )
     return _client
 

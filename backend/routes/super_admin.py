@@ -29,7 +29,7 @@ from werkzeug.utils import secure_filename
 
 from config.db import get_db, get_raw_db
 from routes.admin_audit import get_audit_logs
-from utils.error_diagnostics import error_journal
+from utils.error_diagnostics import ErrorJournal, error_journal
 from utils.json import to_jsonable
 from utils.security import audit_log
 from utils.tenant import (
@@ -62,12 +62,15 @@ def prevent_platform_response_caching(response):
 @super_admin_bp.get("/system/error-logs")
 def get_backend_error_logs():
     journal = error_journal()
-    days = journal.retained_days()
+    days = ErrorJournal.retained_days()
     selected = request.args.get("date", days[0])
     if selected not in days:
         return jsonify({"error": "Select a date within the last seven days"}), 400
 
-    return jsonify({"date": selected, "days": days, "logs": journal.recent(selected)})
+    return jsonify({
+        "date": selected, "days": days, "enabled": journal is not None,
+        "logs": journal.recent(selected) if journal is not None else [],
+    })
 
 
 super_admin_bp.add_url_rule("/system/audit-logs", view_func=get_audit_logs)

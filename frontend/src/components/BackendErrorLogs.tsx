@@ -22,6 +22,7 @@ interface BackendError {
 interface ErrorLogResponse {
   date: string;
   days: string[];
+  enabled?: boolean;
   logs: BackendError[];
 }
 
@@ -175,7 +176,10 @@ export default function BackendErrorLogs() {
       </div>
       {error && <p className="backend-errors__state backend-errors__state--error" role="alert">Could not load backend errors. Try refreshing.</p>}
       {!logs && !error && <p className="backend-errors__state" role="status">Loading backend errors…</p>}
-      {logs && !error && filteredLogs.length === 0 && (
+      {logs && !error && data?.enabled === false && (
+        <p className="backend-errors__state" role="status">Backend error logging is disabled.</p>
+      )}
+      {logs && !error && data?.enabled !== false && filteredLogs.length === 0 && (
         <p className="backend-errors__state" role="status">{logs.length ? "No errors match these filters." : "No errors recorded for this date."}</p>
       )}
       {pageLogs.length > 0 && (

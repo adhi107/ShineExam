@@ -68,7 +68,9 @@ def create_app() -> Flask:
 
     app = DiagnosticsFlask(__name__)
     with app.app_context():
-        error_journal().prune()
+        journal = error_journal()
+        if journal is not None:
+            journal.prune()
     install_domain_context(app)
 
     @app.before_request

@@ -28,6 +28,13 @@ beforeEach(() => {
   fetchLogs.mockResolvedValue({ date: days[0], days, logs });
 });
 
+test("explains when file logging is disabled", async () => {
+  fetchLogs.mockResolvedValueOnce({ date: days[0], days, enabled: false, logs: [] });
+  render(<BackendErrorLogs />);
+  expect(await screen.findByText("Backend error logging is disabled.")).toBeInTheDocument();
+  expect(screen.queryByText("No errors recorded for this date.")).not.toBeInTheDocument();
+});
+
 test("paginates the selected day's entries and resets the page when page size changes", async () => {
   render(<BackendErrorLogs />);
   expect(await screen.findByText("1–25 of 30 events")).toBeInTheDocument();

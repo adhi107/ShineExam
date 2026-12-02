@@ -3,12 +3,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
+from unittest.mock import patch
 
 from flask import g, jsonify
 from pymongo.errors import ServerSelectionTimeoutError
 
 from routes.super_admin import super_admin_bp
-from utils.error_diagnostics import DiagnosticsFlask, ErrorJournal, MongoErrorListener, record_api_failure
+from utils.error_diagnostics import DiagnosticsFlask, ErrorJournal, MongoErrorListener, record_api_failure, record_security_event
 
 
 class ErrorDiagnosticTests(TestCase):
@@ -57,6 +58,47 @@ class ErrorDiagnosticTests(TestCase):
         self.assertEqual(event["exception"], "ValueError")
         self.assertNotIn("secret payload", str(event))
 
+    def test_opt_out_keeps_error_redaction_and_disables_the_feed(self):
+        del self.app.extensions["backend_error_journal"]
+
+        @self.app.before_request
+        def trusted_user():
+            g.current_user = {"role": "super_admin"}
+
+        @self.app.get("/failure")
+        def failure():
+            record_security_event("Synthetic security event")
+            try:
+                raise ValueError("private response data")
+            except ValueError as error:
+                return jsonify(error=str(error), trace="private stack trace"), 500
+
+        with patch("utils.error_diagnostics.settings.ERROR_LOG_ENABLED", False), patch(
+            "utils.error_diagnostics.DEFAULT_JOURNAL", self.journal,
+        ):
+            client = self.app.test_client()
+            response = client.get("/failure")
+            self.assertEqual(response.status_code, 500)
+            self.assertEqual(response.get_json(), {"error": "Internal server error"})
+            feed = client.get("/api/super-admin/system/error-logs")
+            self.assertEqual(feed.status_code, 200)
+            self.assertFalse(feed.json["enabled"])
+            self.assertEqual(feed.json["logs"], [])
+        self.assertEqual(self.events(), [])
+
+    def test_journal_failure_does_not_break_the_error_response(self):
+        @self.app.get("/failure")
+        def failure():
+            try:
+                raise ValueError("private response data")
+            except ValueError as error:
+                return jsonify(error=str(error)), 500
+
+        with patch.object(self.journal, "record", side_effect=OSError("unavailable journal")):
+            response = self.app.test_client().get("/failure")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.get_json(), {"error": "Internal server error"})
+
     def test_explicit_api_error_and_admin_role_boundary(self):
         role = {"value": "admin"}
 
@@ -69,12 +111,15 @@ class ErrorDiagnosticTests(TestCase):
             return jsonify({"error": "Inactive test series"}), 409
 
         client = self.app.test_client()
-        client.get("/expected")
+        response = client.get("/expected")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json, {"error": "Inactive test series"})
         path = "/api/super-admin/system/error-logs"
         self.assertEqual(client.get(path, headers={"X-User-Role": "super_admin"}).status_code, 403)
         role["value"] = "super_admin"
         result = client.get(path)
         self.assertEqual(result.status_code, 200)
+        self.assertTrue(result.json["enabled"])
         self.assertEqual(result.headers["Cache-Control"], "private, no-store")
         event = next(event for event in result.json["logs"] if event["route"] == "/expected")
         self.assertEqual(event["error"], "Inactive test series")
