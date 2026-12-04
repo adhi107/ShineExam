@@ -106,7 +106,9 @@ async function handleResponse<T>(res: Response): Promise<T> {
       message = String(rawMsg || message);
     } catch {
       const text = await res.text().catch(() => "");
-      message = text || message;
+      message = res.status === 413
+        ? "The server rejected this request because it was too large. Reduce the size of the file or images and try again."
+        : text || message;
     }
     throw new ApiError(message, res.status);
   }

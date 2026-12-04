@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import './TestBuilder.css';
-import { apiGet, apiPut } from "../services/api";
+import { apiGet } from "../services/api";
+import { saveExam } from "../services/examSave";
 import type { ExamCategory } from "./ExamCategoryManagement";
 import { DocumentQuestionUploader } from "./DocumentQuestionUploader";
 import { ParsedQuestionPreview } from "./ParsedQuestionPreview";
@@ -838,7 +839,7 @@ const TestEditor: React.FC<TestEditorProps> = ({ testId, onBack }) => {
         };
       });
 
-      await apiPut(`/admin/exams/${testId}`, {
+      await saveExam({
         testName,
         duration,
         passingPercentage,
@@ -852,7 +853,7 @@ const TestEditor: React.FC<TestEditorProps> = ({ testId, onBack }) => {
         stage,
         sections: sectionNames,
         questions: questionsWithSectionNames,
-      });
+      }, testId);
 
       alert("Test updated successfully");
       onBack();

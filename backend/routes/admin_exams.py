@@ -1,11 +1,13 @@
 from flask import Blueprint, jsonify, request
 from datetime import datetime, time
 from bson import ObjectId
+from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
 from config.db import get_db
 from utils.json import to_jsonable
 from utils.validators import require_fields
 from services.document_parser import parse_document_file, validate_parsed_test_data
+from services.exam_payload import read_exam_payload
 from utils.assessment_records import exam_name, reference_values, stored_datetime, stored_float, stored_int
 from utils.tenant import (
     get_request_tenant_id,
@@ -14,6 +16,12 @@ from utils.tenant import (
 )
 
 admin_exams_bp = Blueprint("admin_exams", __name__)
+
+
+@admin_exams_bp.errorhandler(BadRequest)
+@admin_exams_bp.errorhandler(RequestEntityTooLarge)
+def exam_request_error(error):
+    return jsonify({"error": error.description}), error.code
 
 
 def _parse_validity_date(value, end_of_day=False):
@@ -109,7 +117,7 @@ def create_exam():
       "questions": [...]
     }
     """
-    payload = request.get_json(silent=True) or {}
+    payload = read_exam_payload()
     if "name" in payload and "testName" not in payload:
         payload["testName"] = payload["name"]
 
@@ -423,7 +431,7 @@ def get_exam(exam_id: str):
 @admin_exams_bp.route("/<exam_id>", methods=["PUT"])
 @admin_exams_bp.route("/<exam_id>/", methods=["PUT"])
 def update_exam(exam_id: str):
-    payload = request.get_json(silent=True) or {}
+    payload = read_exam_payload()
     if "name" in payload and "testName" not in payload:
         payload["testName"] = payload["name"]
 

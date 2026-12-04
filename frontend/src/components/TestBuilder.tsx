@@ -1,7 +1,8 @@
 // Shine Exam test builder for creating and publishing question papers.
 import React, { useEffect, useState } from 'react';
 import './TestBuilder.css';
-import { apiGet, apiPost } from "../services/api";
+import { apiGet } from "../services/api";
+import { saveExam } from "../services/examSave";
 import type { ExamCategory } from "./ExamCategoryManagement";
 import { DocumentQuestionUploader } from "./DocumentQuestionUploader";
 import { ParsedQuestionPreview } from "./ParsedQuestionPreview";
@@ -478,7 +479,7 @@ const TestBuilder: React.FC<TestBuilderProps> = ({ onBack }) => {
         return { ...q, section: sectionObj ? sectionObj.name : q.section };
       });
 
-      await apiPost("/admin/exams", {
+      await saveExam({
         testName,
         duration,
         passingPercentage,
