@@ -41,7 +41,7 @@ class AnswerValidatorService:
                     # Check if total matches an option
                     str_total = str(int(total)) if total.is_integer() else str(total)
                     matching_option = next((opt for opt in options if str_total in opt), None)
-                    if matching_option and current_answer and matching_option != current_answer and current_answer not in matching_option:
+                    if isinstance(current_answer, str) and current_answer and matching_option and current_answer not in matching_option:
                         return "failed", f"Mathematical recalculation ({str_total}) indicates correct option is '{matching_option}' rather than '{current_answer}'."
 
         # Validate that selected answer exists in available options

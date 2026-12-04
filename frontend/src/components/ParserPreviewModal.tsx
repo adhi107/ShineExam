@@ -26,6 +26,7 @@ export interface ParsedQuestion {
   mappingConfidence?: string;
   validationStatus?: 'passed' | 'failed' | 'NEEDS_REVIEW' | 'FAILED';
   validationError?: string;
+  answerReviewRequired?: boolean;
   extractionWarnings?: string[];
   sourcePageImage?: string;
   ocrConfidence?: number;
@@ -54,6 +55,15 @@ interface ParserPreviewModalProps {
   onClose: () => void;
 }
 
+function needsAnswer(question: ParsedQuestion) {
+  if (question.answerReviewRequired) return true;
+  if (question.type === 'text') return false;
+  const selected = Array.isArray(question.correctAnswer) ? question.correctAnswer : [question.correctAnswer];
+  return selected.length === 0 || selected.some((option) =>
+    !option || question.options?.filter((choice) => choice === option).length !== 1
+  );
+}
+
 export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
   filename,
   sections,
@@ -66,31 +76,35 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
   const [activeTab, setActiveTab] = useState<'all' | 'needs_review' | 'chart' | 'table' | 'text'>('all');
 
   const filteredQuestions = questions.filter((q) => {
-    if (activeTab === 'needs_review') return q.validationStatus !== 'passed';
+    if (activeTab === 'needs_review') return q.validationStatus !== 'passed' || needsAnswer(q);
     if (activeTab === 'chart') return q.contextType === 'graph' || !!q.chartData;
     if (activeTab === 'table') return q.contextType === 'table' || !!q.tableData;
     if (activeTab === 'text') return !q.contextType && !q.chartData && !q.tableData;
     return true;
   });
 
-  const handleFixQuestion = (id: string, newCorrectAns: string) => {
-    setQuestions((prev) =>
-      prev.map((q) =>
-        q.id === id
-          ? {
-              ...q,
-              correctAnswer: newCorrectAns,
-              validationStatus: q.extractionWarnings?.length ? 'failed' : 'passed',
-              validationError: q.extractionWarnings?.join('; ') || '',
-            }
-          : q
-      )
-    );
+  const handleFixQuestion = (id: string, option: string) => {
+    setQuestions((prev) => prev.map((q) => {
+      if (q.id !== id) return q;
+      const selected = Array.isArray(q.correctAnswer) ? q.correctAnswer : q.correctAnswer ? [q.correctAnswer] : [];
+      const answer = q.type === 'multiple'
+        ? selected.includes(option) ? selected.filter((choice) => choice !== option) : [...selected, option]
+        : option;
+      const missing = q.type === 'text' ? Boolean(q.answerReviewRequired && !option.trim()) : !answer.length;
+      return {
+        ...q,
+        correctAnswer: answer,
+        answerReviewRequired: missing,
+        validationStatus: missing || q.extractionWarnings?.length ? 'failed' : 'passed',
+        validationError: q.extractionWarnings?.join('; ') || (missing ? 'An answer is required.' : ''),
+      };
+    }));
   };
 
   const totalQuestionsCount = questions.length;
-  const passedCount = questions.filter((q) => q.validationStatus === 'passed').length;
-  const needsReviewCount = questions.filter((q) => q.validationStatus !== 'passed').length;
+  const unresolvedAnswers = questions.filter(needsAnswer).length;
+  const passedCount = questions.filter((q) => q.validationStatus === 'passed' && !needsAnswer(q)).length;
+  const needsReviewCount = totalQuestionsCount - passedCount;
 
   return (
     <div className="parser-preview-overlay">
@@ -196,7 +210,7 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
           ) : (
             filteredQuestions.map((q, index) => {
               const qNum = q.questionNumber || index + 1;
-              const isFailed = q.validationStatus !== 'passed';
+              const isFailed = q.validationStatus !== 'passed' || needsAnswer(q);
 
               return (
                 <div key={q.id || index} className={`preview-question-card ${isFailed ? 'failed' : ''}`}>
@@ -249,7 +263,7 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
                         const isCorrect =
                           Array.isArray(q.correctAnswer)
                             ? q.correctAnswer.includes(opt)
-                            : q.correctAnswer === opt || q.correctAnswer === optLabel;
+                            : q.correctAnswer === opt;
 
                         return (
                           <div key={optIdx} className={`preview-option-item ${isCorrect ? 'correct' : ''}`}>
@@ -263,14 +277,24 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
                     </div>
                   )}
 
-                  {/* Quick Admin Override Fix button if failed */}
-                  {isFailed && q.options && q.options.length > 0 && (
-                    <div style={{ marginTop: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.5rem', background: '#f8fafc', padding: '0.5rem 0.75rem', borderRadius: '0.375rem', border: '1px solid #e2e8f0' }}>
+                  {q.type === 'text' && (
+                    <label className="preview-text-answer">
+                      Expected answer
+                      <input
+                        value={typeof q.correctAnswer === 'string' ? q.correctAnswer : ''}
+                        onChange={(event) => handleFixQuestion(q.id, event.target.value)}
+                      />
+                    </label>
+                  )}
+
+                  {(isFailed || q.type === 'multiple') && q.options && q.options.length > 0 && (
+                    <div style={{ marginTop: '0.75rem', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem', background: '#f8fafc', padding: '0.5rem 0.75rem', borderRadius: '0.375rem', border: '1px solid #e2e8f0' }}>
                       <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#475569' }}>Set Correct Answer:</span>
                       {q.options.map((opt, optIdx) => (
                         <button
                           key={optIdx}
                           type="button"
+                          aria-pressed={Array.isArray(q.correctAnswer) ? q.correctAnswer.includes(opt) : q.correctAnswer === opt}
                           onClick={() => handleFixQuestion(q.id, opt)}
                           style={{
                             padding: '0.2rem 0.5rem',
@@ -297,7 +321,9 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
         <div className="parser-modal-footer">
           <div className="parser-footer-summary">
             <span>
-              Ready to import <strong>{totalQuestionsCount}</strong> questions across <strong>{sections.length}</strong> section(s).
+              {unresolvedAnswers > 0
+                ? `Verify the answer for ${unresolvedAnswers} ${unresolvedAnswers === 1 ? 'question' : 'questions'} before importing.`
+                : <>Ready to import <strong>{totalQuestionsCount}</strong> questions across <strong>{sections.length}</strong> section(s).</>}
             </span>
           </div>
           <div className="parser-footer-actions">
@@ -307,9 +333,10 @@ export const ParserPreviewModal: React.FC<ParserPreviewModalProps> = ({
             <button
               type="button"
               className="primary-btn parser-footer-approve"
-              onClick={() => onApprove(questions)}
+              disabled={unresolvedAnswers > 0}
+              onClick={() => { if (!unresolvedAnswers) onApprove(questions); }}
             >
-              ✨ Import {totalQuestionsCount} Questions
+              ✨ Import {totalQuestionsCount} {totalQuestionsCount === 1 ? 'Question' : 'Questions'}
             </button>
           </div>
         </div>

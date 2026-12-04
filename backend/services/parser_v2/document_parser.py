@@ -17,6 +17,7 @@ import re
 import json
 import csv
 import math
+from collections import Counter, defaultdict
 
 # ── PDF libraries ──────────────────────────────────────────────────────────────
 try:
@@ -65,6 +66,8 @@ from services.parser_v2.multimodal_parser import (
     MathContentParser
 )
 from services.question_group_detector import QuestionGroupDetectorService, ContextBlock
+from services.parser_v2.answer_key import AnswerKey
+from services.parser_v2.answer_mapping import map_answer as _map_answer
 
 def parse_document_file(file_bytes: bytes, filename: str):
     """
@@ -173,7 +176,8 @@ def parse_document_file(file_bytes: bytes, filename: str):
     from services.global_validation_gate import GlobalValidationGateService
     gate_res = GlobalValidationGateService.run_global_validation_gate(sections, questions)
 
-    extraction_details = {q['id']: {key: q[key] for key in ('extractionWarnings', 'ocrConfidence', 'sourcePageImage') if key in q} for q in questions}
+    source_fields = ('extractionWarnings', 'ocrConfidence', 'sourcePageImage', 'answerReviewRequired', 'answerReviewReason')
+    extraction_details = {q['id']: {key: q[key] for key in source_fields if key in q} for q in questions}
     sections, questions = TestNormalizationService.normalize_pipeline_output(sections, questions)
     for question in questions:
         question['sourceFormatVersion'] = 2
@@ -182,7 +186,8 @@ def parse_document_file(file_bytes: bytes, filename: str):
         if question.get('validationStatus') not in ('passed',):
             issues.append(question.get('validationError') or 'Source content or visual mapping needs review.')
         if question.get('type') in ('mcq', 'multiple') and not question.get('correctAnswer'):
-            issues.append('No answer key was found for this question. Select the correct answer after reviewing the source.')
+            question['answerReviewRequired'] = True
+            issues.append(question.get('answerReviewReason') or 'No matching source answer was found. Select the correct option after reviewing the source.')
         if '\ufffd' in question.get('question', '') or '\ufffd' in str(question.get('options', [])):
             issues.append('Unrecognized source glyphs need manual verification.')
         if issues:
@@ -241,10 +246,11 @@ def _parse_json(file_bytes: bytes):
         if isinstance(options, str):
             options = [o.strip() for o in options.split(',') if o.strip()]
 
-        correct_raw = (item.get('correctAnswer') or item.get('answer')
-                       or item.get('ans') or '')
-        options_clean = [str(o).strip() for o in options if str(o).strip()]
-        mapped_ans = _map_answer(correct_raw, options_clean)
+        correct_raw = next((item[key] for key in ('correctAnswer', 'answer', 'ans')
+                            if item.get(key) not in (None, '')), '')
+        option_slots = [str(option).strip() if option is not None else '' for option in options]
+        options_clean = [option for option in option_slots if option]
+        mapped_ans = _map_answer(correct_raw, option_slots, label_first=True)
 
         q_type = item.get('type')
         if not q_type:
@@ -365,15 +371,13 @@ def _parse_spreadsheet(file_bytes: bytes, ext: str):
             if col['options'] is not None and col['options'] < len(row):
                 opt_str = str(row[col['options']]).strip()
                 if opt_str:
-                    options = [o.strip() for o in re.split(r'[\n,;|]', opt_str) if o.strip()]
+                    delimiter = r'[\n;|]' if re.search(r'[\n;|]', opt_str) else ','
+                    options = [o.strip() for o in re.split(delimiter, opt_str)]
 
-            if not options:
-                for opt_key in ['opt_a', 'opt_b', 'opt_c', 'opt_d', 'opt_e']:
-                    idx_col = col[opt_key]
-                    if idx_col is not None and idx_col < len(row):
-                        val = str(row[idx_col]).strip()
-                        if val:
-                            options.append(val)
+            if not any(options):
+                options = [_cell(row, col[key]) for key in ('opt_a', 'opt_b', 'opt_c', 'opt_d', 'opt_e')]
+            option_slots = options
+            options = [option for option in option_slots if option]
 
             ans_val = _cell(row, col['ans'])
             sec_val = _normalise_section(_cell(row, col['sec']) or 'General')
@@ -399,7 +403,7 @@ def _parse_spreadsheet(file_bytes: bytes, ext: str):
 
             q_count += 1
             sec_id = get_sec_id(sec_val)
-            mapped_ans = _map_answer(ans_val, options)
+            mapped_ans = _map_answer(ans_val, option_slots, label_first=True)
 
             if not type_val:
                 if not options:
@@ -556,108 +560,6 @@ def _parse_pdf_pypdf2(file_bytes: bytes):
 # ANSWER MAPPER
 # ──────────────────────────────────────────────────────────────────────────────
 
-def _map_answer(ans_raw, options: list):
-    """
-    Maps answer raw input to matching option string or list of strings.
-    Handles: 'B', 'Option 2', 'C) text', 'A, C', '32', 'Paris', etc.
-    """
-    if ans_raw is None or ans_raw == '':
-        return ''
-
-    if isinstance(ans_raw, list):
-        mapped_list = []
-        for a in ans_raw:
-            res = _map_answer(a, options)
-            if isinstance(res, list):
-                for item in res:
-                    if item and item not in mapped_list:
-                        mapped_list.append(item)
-            elif res and res not in mapped_list:
-                mapped_list.append(res)
-        return mapped_list
-
-    raw_clean = str(ans_raw).strip()
-    # Strip answer prefixes: "✔ Answer: C) SE37.", "Ans: Option 3"
-    raw_clean = re.sub(
-        r'^(?:[\s✔✅\*\-\[\]✓\+\.\:]*)?(?:Correct\s+|Right\s+)?Ans(?:wer)?[\s\:\-\=]*',
-        '', raw_clean, flags=re.IGNORECASE
-    ).strip()
-    raw_clean = raw_clean.rstrip('.').strip()
-
-    # Strip question number prefix if present, e.g. "3 - D", "31. C", "3: B"
-    m_prefix = re.match(r'^\d{1,3}\s*[\.\:\-\–\—\)]\s*(.+)$', raw_clean)
-    if m_prefix:
-        raw_clean = m_prefix.group(1).strip()
-
-    raw_clean = raw_clean.strip('()[]{}').strip()
-
-    if not raw_clean:
-        return ''
-    if not options:
-        return raw_clean
-
-    # Letter + option text: "C) SE37" or "C. SE37" or "Option C: SE37"
-    m_let_text = re.match(r'^(?:Option|Opt)?\s*([A-Ha-h1-8])[\.\)\:\-]\s*(.*)$', raw_clean, re.IGNORECASE)
-    if m_let_text:
-        let = m_let_text.group(1).upper()
-        idx = (int(let) - 1) if let.isdigit() else (ord(let) - ord('A'))
-        if 0 <= idx < len(options):
-            return options[idx]
-
-    # Multi-answer: "A, B", "A and C", "A/C", "1, 3"
-    if re.search(r'[\,;&/]|(?:\s+and\s+)', raw_clean, re.IGNORECASE):
-        delimiters = r'[\,;&/]+|\s+and\s+'
-        tokens = [t.strip() for t in re.split(delimiters, raw_clean, flags=re.IGNORECASE) if t.strip()]
-        mapped_tokens = [_map_answer(t, options) for t in tokens]
-        valid_mapped = []
-        for m in mapped_tokens:
-            if isinstance(m, list):
-                for item in m:
-                    if item and item not in valid_mapped:
-                        valid_mapped.append(item)
-            elif m and m not in valid_mapped:
-                valid_mapped.append(m)
-        if valid_mapped:
-            return valid_mapped if len(valid_mapped) > 1 else valid_mapped[0]
-
-    # Single letter: "A", "B", "C", ...
-    if re.match(r'^[A-Ha-h]$', raw_clean):
-        idx = ord(raw_clean.upper()) - ord('A')
-        if 0 <= idx < len(options):
-            return options[idx]
-
-    # "Option A", "Option 1", "Opt B"
-    m_opt = re.match(r'^(?:Option|Opt)?\s*([A-Ha-h1-9])$', raw_clean, re.IGNORECASE)
-    if m_opt:
-        val = m_opt.group(1).upper()
-        if val.isdigit():
-            idx = int(val) - 1
-            if 0 <= idx < len(options):
-                return options[idx]
-        else:
-            idx = ord(val) - ord('A')
-            if 0 <= idx < len(options):
-                return options[idx]
-
-    # Number index 1..9
-    if raw_clean.isdigit():
-        idx = int(raw_clean) - 1
-        if 0 <= idx < len(options):
-            return options[idx]
-
-    # Exact text match
-    for opt in options:
-        if opt.strip().lower() == raw_clean.lower():
-            return opt
-
-    # Partial text match
-    for opt in options:
-        if raw_clean.lower() in opt.lower() or opt.lower() in raw_clean.lower():
-            return opt
-
-    return ''
-
-
 # ──────────────────────────────────────────────────────────────────────────────
 # CORE TEXT PARSER — handles DI tables, passages, real exam paper patterns
 # ──────────────────────────────────────────────────────────────────────────────
@@ -720,7 +622,7 @@ def _normalise_section(name: str) -> str:
 def _cell(row, col_idx):
     if col_idx is None or col_idx >= len(row):
         return ''
-    return str(row[col_idx]).strip()
+    return '' if row[col_idx] is None else str(row[col_idx]).strip()
 
 
 # Compiled patterns for speed
@@ -750,14 +652,11 @@ _RE_ANS = re.compile(
     r'|^Explanation[\s\:\-\=]+(.*)$',
     re.IGNORECASE
 )
-# Matches answer format: "C. D" or "C. Branch D" or "(C) D" or "C) 80"
-_RE_ANS_LETTER_VALUE = re.compile(
-    r'^([A-Ea-e])[\.)\s]\s*(.*)$'
-)
 _RE_ANS_KEY_HEADER = re.compile(
-    r'^(?:ANSWER\s*KEY|ANSWERS?\s*KEY|SOLUTION\s*KEY|ANSWER\s*SHEET|ANSWERS?\s*$|CORRECT\s+ANSWERS?\s*$)',
+    r'^(?:ANSWERS?\s*KEY|SOLUTIONS?\s*KEY|ANSWER\s*SHEET|(?:CORRECT\s+)?ANSWERS(?=\s*$|\s*:)|ANSWER(?=\s*$))\b\s*[:\-]?\s*',
     re.IGNORECASE
 )
+_RE_MULTI_SELECT = re.compile(r'\b(?:select|choose|mark)\s+(?:all|multiple|two|three|four)\b', re.IGNORECASE)
 _RE_Q_GROUP_HEADER = re.compile(
     r'(?:Questions?|Qs?\.?|Q)\s*(\d+)\s*(?:[\-\–\—\−\‒\―]|\b(?:to|through|thru|and)\b)\s*(\d+)\s*(?:are|refer|based|use|from)?',
     re.IGNORECASE
@@ -787,19 +686,6 @@ def _option_index(label):
     return ord(token[0]) - ord('A')
 
 
-def _is_valid_next_option(current_q, opt_label):
-    if not current_q:
-        return False
-    opt_idx = _option_index(opt_label)
-    if opt_idx < 0 or opt_idx > 8:
-        return False
-    curr_opts = current_q.get('options', [])
-    current_count = len(curr_opts)
-    if current_count == 0:
-        return opt_idx == 0
-    return opt_idx == current_count or opt_idx == current_count - 1
-
-
 def _split_inline_options(text):
     """
     Split a line containing inline options into stem + option texts.
@@ -819,31 +705,29 @@ def _split_inline_options(text):
     starred = []
     stem = text[:matches[0].start()].strip()
     for idx, match in enumerate(matches):
+        choice_index = _option_index(match.group(1) or match.group(2))
+        if choice_index < len(options):
+            return text.strip(), [], []
+        options.extend([''] * (choice_index - len(options)))
         start = match.end()
         end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
         opt_text = text[start:end].strip()
         opt_text = re.sub(r'^(?:Option|Opt)\s+', '', opt_text, flags=re.IGNORECASE).strip()
-        if not opt_text:
-            continue
         is_starred = opt_text.endswith('*') or opt_text.startswith('*')
         opt_text = opt_text.strip('*').strip()
-        if opt_text:
-            options.append(opt_text)
-            if is_starred:
-                starred.append(opt_text)
-    if len(options) < 2:
+        options.append(opt_text)
+        if opt_text and is_starred:
+            starred.append(opt_text)
+    if sum(bool(option) for option in options) < 2:
         return text.strip(), [], []
     return stem, options, starred
 
 
-def _append_unique_options(current_q, options, starred=None):
+def _append_options(current_q, options, starred=None):
     if not current_q:
         return
     starred = starred or []
-    for opt_text in options:
-        clean = str(opt_text or '').strip()
-        if clean and clean not in current_q['options']:
-            current_q['options'].append(clean)
+    current_q['options'].extend(options)
     for opt_text in starred:
         clean = str(opt_text or '').strip()
         if clean and clean not in current_q['starred_options']:
@@ -866,52 +750,71 @@ def _context_type_for_direction(line):
     return 'passage'
 
 
-def _store_answer_key_pair(answer_key_map, q_token, ans_token):
-    try:
-        q_num = int(str(q_token).strip())
-    except (TypeError, ValueError):
-        return
-    ans = str(ans_token or '').strip()
-    ans = re.sub(r'^(?:[\s✔✅\*\-\[\]✓\+\.\:]*)?(?:Correct\s+|Right\s+)?(?:Option|Opt)?\s*Ans(?:wer)?[\s\:\-\=]*', '', ans, flags=re.IGNORECASE).strip()
-    ans = re.sub(r'^[\s✔✅\*✓\-\[\]\(\)]+', '', ans).strip()
-    if re.fullmatch(r'[A-Ha-h](?:\s*[,/&]\s*[A-Ha-h])*', ans):
-        letters = re.findall(r'[A-Ha-h]', ans)
-        answer_key_map[q_num] = ','.join(letter.upper() for letter in letters)
-    elif ans:
-        answer_key_map[q_num] = ans
-
-
-def _record_answer_key_line(line, answer_key_map, pending_q):
-    clean = line.strip()
-    if not clean or clean in ('[TABLE_START]', '[TABLE_END]'):
-        return pending_q
-
-    cells = [c.strip() for c in clean.split('|') if c.strip()]
-    if len(cells) >= 2:
-        filtered = [c for c in cells if c.lower() not in ('q', 'question', 'ans', 'answer', 'key')]
-        for idx in range(0, len(filtered) - 1, 2):
-            _store_answer_key_pair(answer_key_map, filtered[idx], filtered[idx + 1])
+def _answer_section(line):
+    if line.startswith(('[TABLE_', '[GRAPH_IMAGE:')):
         return None
+    heading = _RE_SEC_EXPLICIT.match(line)
+    if heading:
+        return _normalise_section(next(group for group in heading.groups() if group)).casefold()
+    if line.casefold() in _SECTION_ALIASES or line == _normalise_section(line) and _RE_SEC_STANDALONE.fullmatch(line):
+        return _normalise_section(line).casefold()
+    return None
 
-    compact_pairs = re.findall(r'(?:Q(?:uestion)?\s*)?(\d{1,3})\s*[\.\:\)\-]?\s*([A-Ha-h](?:\s*[,/&]\s*[A-Ha-h])*)\b', clean, flags=re.IGNORECASE)
-    if compact_pairs:
-        for q_token, ans_token in compact_pairs:
-            _store_answer_key_pair(answer_key_map, q_token, ans_token)
-        return None
 
-    single_answer = re.match(r'^(?:Q(?:uestion)?\s*)?(\d{1,3})\s*[\.\:\)\-]\s*(.+)$', clean, flags=re.IGNORECASE)
-    if single_answer:
-        _store_answer_key_pair(answer_key_map, single_answer.group(1), single_answer.group(2))
-        return None
+def _next_section_has_questions(lines, index):
+    following = [line for line in lines[index + 1:index + 9] if line]
+    for offset, line in enumerate(following):
+        question = _RE_Q_START.match(line)
+        if question:
+            options = _split_inline_options(question[4])[1]
+            return bool(options or any(_RE_OPT_LINE.match(candidate) for candidate in following[offset + 1:offset + 4]))
+    return False
 
-    if clean.lower() in ('q', 'question', 'ans', 'answer', 'key'):
-        return pending_q
-    if re.fullmatch(r'\d{1,3}', clean):
-        return int(clean)
-    if pending_q is not None and re.fullmatch(r'[A-Ha-h](?:\s*[,/&]\s*[A-Ha-h])*', clean):
-        _store_answer_key_pair(answer_key_map, pending_q, clean)
-        return None
-    return pending_q
+
+def _apply_text_answers(questions, keys, sections):
+    by_number = Counter(row['questionNumber'] for row in questions)
+    by_section = Counter((row['section'], row['questionNumber']) for row in questions)
+    section_names = {section['id']: section['name'].casefold() for section in sections}
+    for question in questions:
+        number = question['questionNumber']
+        section_id = question['section']
+        raw, starred = question.pop('_answer_inputs')
+        global_key = keys.get((None, number), set())
+        local_key = keys.get((section_names[section_id], number), set())
+        key = local_key if by_section[section_id, number] == 1 else set()
+        if by_number[number] == 1:
+            key = key | global_key
+        ambiguous_number = not key and (global_key or local_key)
+
+        option_slots = question['options']
+        if not option_slots and _looks_like_true_false_question(question['question'], raw or next(iter(key), '')):
+            option_slots = ['True', 'False']
+        options = question['options'] = [option for option in option_slots if option]
+        if len(options) != len(option_slots):
+            question.setdefault('extractionWarnings', []).append('Some option labels or choices are missing in the source.')
+
+        candidates = [_map_answer(value, option_slots, label_first=True) for value in sorted(key)]
+        if raw:
+            candidates.append(_map_answer(raw, option_slots, label_first=True))
+        if starred:
+            candidates.append(_map_answer(starred, option_slots))
+        identities = {tuple(sorted(value) if isinstance(value, list) else [value]) for value in candidates if value}
+        answer = candidates[0] if len(identities) == 1 and all(candidates) else ''
+        if isinstance(answer, list) and len(answer) == 1:
+            answer = answer[0]
+        question['correctAnswer'] = answer
+        question['correct_option_id'] = chr(65 + options.index(answer)) if isinstance(answer, str) and answer in options else ''
+        multiple = isinstance(answer, list) or bool(options and not answer and _RE_MULTI_SELECT.search(question['question']))
+        question['type'] = question['questionType'] = 'multiple' if multiple else 'mcq' if options else 'text'
+        if not answer and (candidates or ambiguous_number):
+            question['answerReviewRequired'] = True
+            if ambiguous_number and not candidates:
+                reason = 'This question number occurs more than once. Verify the answer for this section.'
+            elif len(identities) > 1:
+                reason = 'The source contains conflicting answers for this question.'
+            else:
+                reason = 'The source answer could not be matched to the available options.'
+            question['answerReviewReason'] = reason
 
 
 def _parse_text(text: str):
@@ -925,24 +828,48 @@ def _parse_text(text: str):
     raw_lines = [line.strip() for line in text.splitlines()]
 
     # ── Pass 1: separate answer key section ────────────────────────────────────
-    answer_key_map = {}
+    answer_blocks = []
     main_lines = []
-    in_answer_key = False
+    main_section = None
+    active_key = None
     global_neg_marks = 0.0
     global_marks_per_q = 1
-    pending_answer_key_q = None
 
-    for line in raw_lines:
+    for index, line in enumerate(raw_lines):
         if not line:
-            if not in_answer_key:
+            if not active_key:
                 main_lines.append('')
             continue
-        if _RE_ANS_KEY_HEADER.match(line):
-            in_answer_key = True
+        header = _RE_ANS_KEY_HEADER.match(line)
+        if header:
+            remainder = line[header.end():].strip()
+            scope = _answer_section(remainder)
+            if scope:
+                remainder = ''
+            elif active_key:
+                scope = active_key.section
+            if scope is None and not active_key and answer_blocks and answer_blocks[-1].section is not None:
+                scope = main_section
+            active_key = AnswerKey(scope)
+            answer_blocks.append(active_key)
+            if remainder:
+                active_key.read(remainder)
             continue
-        if in_answer_key:
-            pending_answer_key_q = _record_answer_key_line(line, answer_key_map, pending_answer_key_q)
+        section = _answer_section(line)
+        if active_key and section:
+            if _next_section_has_questions(raw_lines, index):
+                if active_key.section is None:
+                    active_key.section = main_section
+                active_key = None
+            else:
+                active_key = AnswerKey(section)
+                answer_blocks.append(active_key)
+                continue
+        if active_key:
+            active_key.read(line)
         else:
+            if section:
+                main_section = section
             # Detect global negative marks from instructions
             m_neg = _RE_NEG_MARKS.search(line) or _RE_NEG_MARKS_INLINE.search(line) or _RE_NEG_MARKS_SCORING.search(line)
             if m_neg:
@@ -957,6 +884,11 @@ def _parse_text(text: str):
                 except ValueError:
                     pass
             main_lines.append(line)
+
+    keys = defaultdict(set)
+    for block in answer_blocks:
+        for number, values in block.entries.items():
+            keys[block.section, number].update(values)
 
     # ── Pass 2: group table/graph blocks ──────────────────────────────────────
     structured_lines = []  # list of (kind, text)
@@ -1073,38 +1005,7 @@ def _parse_text(text: str):
         raw_ans = current_q['raw_answer']
         q_num = current_q['q_num']
 
-        if not raw_ans and q_num in answer_key_map:
-            raw_ans = answer_key_map[q_num]
-        if not options and _looks_like_true_false_question(q_text, raw_ans):
-            options = ['True', 'False']
-
-        ans_letter = ''
-        ans_value = raw_ans
-        if raw_ans:
-            m_lv = _RE_ANS_LETTER_VALUE.match(raw_ans.strip())
-            if m_lv:
-                ans_letter = m_lv.group(1).upper()
-                ans_value = m_lv.group(2).strip() or raw_ans
-
-        mapped_ans = ''
-        if options:
-            if current_q['starred_options']:
-                starred = current_q['starred_options']
-                mapped_ans = starred if len(starred) > 1 else starred[0]
-            else:
-                mapped_ans = _map_answer(raw_ans, options)
-        elif ans_letter:
-            mapped_ans = ans_value
-
-        if not options:
-            q_type = 'text'
-            final_ans = ans_value if ans_value else raw_ans
-        elif isinstance(mapped_ans, list) and len(mapped_ans) > 1:
-            q_type = 'multiple'
-            final_ans = mapped_ans
-        else:
-            q_type = 'mcq'
-            final_ans = mapped_ans if mapped_ans else ''
+        q_type = 'mcq' if options else 'text'
 
         marks = current_q.get('marks', global_marks_per_q)
         neg = current_q.get('negativeMarks', global_neg_marks)
@@ -1172,8 +1073,7 @@ def _parse_text(text: str):
             'imageReference': img_ref,
             'visualId': current_q.get('visualId'),
             'options': options if q_type in ('mcq', 'multiple') else [],
-            'correctAnswer': final_ans,
-            'correct_option_id': ans_letter if ans_letter else (raw_ans.strip().upper() if raw_ans and raw_ans.strip().upper() in ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H') else ''),
+            '_answer_inputs': (raw_ans, current_q['starred_options']),
             'section': sec_id,
             'marks': max(1, marks),
             'negativeMarks': neg,
@@ -1276,8 +1176,9 @@ def _parse_text(text: str):
         # 5. Answer line
         m_ans = _RE_ANS.match(line)
         if m_ans and current_q:
-            ans_val = m_ans.group(1) or m_ans.group(2) or m_ans.group(3) or m_ans.group(4) or ''
-            current_q['raw_answer'] = ans_val.strip()
+            explicit = m_ans.group(1) or m_ans.group(2)
+            if explicit or (m_ans.group(3) and not current_q['raw_answer']):
+                current_q['raw_answer'] = (explicit or m_ans.group(3)).strip()
             continue
 
         # 6. Question start
@@ -1334,7 +1235,7 @@ def _parse_text(text: str):
                 'questionRange': q_range,
                 'imageReference': img_ref,
             }
-            _append_unique_options(current_q, inline_question_options, inline_question_starred)
+            _append_options(current_q, inline_question_options, inline_question_starred)
             continue
             continue
 
@@ -1351,9 +1252,8 @@ def _parse_text(text: str):
                     current_q['raw_answer'] = ans_inline.group(1).strip()
                     opt_text = opt_text[:ans_inline.start()].strip()
                 opt_text = opt_text.strip('*').strip()
-                if opt_text:
-                    clean_options.append(opt_text)
-            _append_unique_options(current_q, clean_options, inline_starred)
+                clean_options.append(opt_text)
+            _append_options(current_q, clean_options, inline_starred)
             if inline_stem:
                 current_q['question_lines'] += ' ' + inline_stem
             continue
@@ -1362,7 +1262,9 @@ def _parse_text(text: str):
         m_opt = _RE_OPT_LINE.match(line)
         if m_opt and current_q:
             opt_label = m_opt.group(1) or m_opt.group(2) or m_opt.group(3) or m_opt.group(4) or ''
-            if _is_valid_next_option(current_q, opt_label):
+            count = len(current_q['options'])
+            option_index = count if opt_label.lower() in ('x', '*') else _option_index(opt_label)
+            if count <= option_index < 8:
                 opt_text = m_opt.group(5).strip()
                 has_star = (line.startswith('*') or opt_text.endswith('*')
                             or bool(re.search(r'[✓✔✅]', line))
@@ -1375,10 +1277,10 @@ def _parse_text(text: str):
                     current_q['raw_answer'] = ans_inline.group(1).strip()
                     opt_text = opt_text[:ans_inline.start()].strip()
                 opt_text = re.sub(r'[\s✓✔✅\*]+$', '', opt_text).strip().strip('*').strip()
-                if opt_text:
-                    current_q['options'].append(opt_text)
-                    if has_star:
-                        current_q['starred_options'].append(opt_text)
+                current_q['options'].extend([''] * (option_index - count))
+                current_q['options'].append(opt_text)
+                if opt_text and has_star:
+                    current_q['starred_options'].append(opt_text)
                 continue
 
         # 9. Generic Directions or long paragraph without question markers → DI passage / directions
@@ -1402,6 +1304,7 @@ def _parse_text(text: str):
     if not parsed_sections:
         parsed_sections = [{'id': 'sec_1', 'name': 'General'}]
 
+    _apply_text_answers(parsed_questions, keys, parsed_sections)
     return parsed_sections, parsed_questions
 
 
