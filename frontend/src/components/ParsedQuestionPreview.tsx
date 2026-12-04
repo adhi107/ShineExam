@@ -47,10 +47,10 @@ export const renderFormattedContent = (content: string) => {
     });
 
     blocks.push(
-      <div key={key} className="parsed-preview-table-wrap">
-        <table className="parsed-preview-table">
+      <div key={key} className="parsed-preview-table-wrap" role="region" aria-label="Question data table" tabIndex={0}>
+        <table className={`parsed-preview-table${header.length <= 6 ? ' compact-data-table' : ''}`}>
           <thead>
-            <tr>{header.map((cell, idx) => <th key={idx}>{cell}</th>)}</tr>
+            <tr>{header.map((cell, idx) => <th key={idx} scope="col">{cell}</th>)}</tr>
           </thead>
           {body.length > 0 && (
             <tbody>

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { apiGet } from "../services/api";
 import AuditLogs from "./AuditLogs";
 
-jest.mock("../services/api", () => ({ apiGet: jest.fn() }));
+jest.mock("../services/api", () => ({ ...jest.requireActual("../services/api"), apiGet: jest.fn() }));
 
 test("clearing an applied audit search reloads the full list and displays legacy timestamps in IST", async () => {
   const get = apiGet as jest.MockedFunction<typeof apiGet>;

@@ -1,6 +1,7 @@
-import { PdfFrame, PdfObject } from './PdfPreview';
+import { DocumentPreview } from './PdfPreview';
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { apiDelete, apiGet, apiPost, apiPostForm, buildUrl } from "../services/api";
+import { downloadDocument } from "../services/documentFiles";
 import { normalizeSearchText } from "../utils/filterUtils";
 import ConfirmDialog, { DialogVariant } from "./ConfirmDialog";
 import AlertDialog, { AlertVariant } from "./AlertDialog";
@@ -11,6 +12,7 @@ interface Doc {
   title: string;
   description: string;
   originalName: string;
+  mimeType?: string;
   size: number;
   createdAt: string;
   assignedCount: number;
@@ -56,57 +58,8 @@ const DocumentManagement: React.FC = () => {
   const [assignment, setAssignment] = useState("all");
   const [feedbackNotice, setFeedbackNotice] = useState("");
   const [previewDoc, setPreviewDoc] = useState<Doc | null>(null);
-  const [docBlobUrl, setDocBlobUrl] = useState<string | null>(null);
-  const [loadingPreview, setLoadingPreview] = useState(false);
-
-  useEffect(() => {
-    if (!previewDoc) {
-      if (docBlobUrl) {
-        URL.revokeObjectURL(docBlobUrl);
-      }
-      setDocBlobUrl(null);
-      setLoadingPreview(false);
-      return;
-    }
-
-    let active = true;
-    setLoadingPreview(true);
-
-    fetch(buildUrl(`/admin/documents/${previewDoc.id}/view`), {
-      headers: {
-        'X-Tenant-Id': sessionStorage.getItem('tenantId') || 'default',
-        'X-User-Id': sessionStorage.getItem('userId') || 'admin'
-      }
-    })
-      .then(res => {
-        if (!res.ok) throw new Error("Could not load document preview");
-        return res.blob();
-      })
-      .then(blob => {
-        if (!active) return;
-        const objectUrl = URL.createObjectURL(blob);
-        setDocBlobUrl(objectUrl);
-        setLoadingPreview(false);
-      })
-      .catch(err => {
-        if (!active) return;
-        console.error("Preview error:", err);
-        setLoadingPreview(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [previewDoc]);
-
   const handleDownload = (doc: Doc) => {
-    const url = buildUrl(`/admin/documents/${doc.id}/download`);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = doc.originalName || `${doc.title}.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    downloadDocument(buildUrl(`/admin/documents/${doc.id}/download`), doc.originalName || `${doc.title}.pdf`);
   };
 
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -598,17 +551,6 @@ const DocumentManagement: React.FC = () => {
                 <span className="doc-preview-sub">{previewDoc.originalName} • {(previewDoc.size / 1024).toFixed(1)} KB</span>
               </div>
               <div className="doc-preview-header-actions">
-                {docBlobUrl && (
-                  <a
-                    href={docBlobUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="doc-preview-action-btn secondary"
-                    title="Open in new tab"
-                  >
-                    Full Window ↗
-                  </a>
-                )}
                 <button
                   type="button"
                   className="doc-preview-action-btn primary"
@@ -629,77 +571,11 @@ const DocumentManagement: React.FC = () => {
             </header>
 
             <div className="doc-preview-modal-body">
-              {loadingPreview ? (
-                <div className="doc-preview-loading">
-                  <div className="shine-btn-spinner" style={{ width: 36, height: 36 }} />
-                  <span>Loading Document Content...</span>
-                </div>
-              ) : docBlobUrl ? (
-                (() => {
-                  const ext = previewDoc.originalName.split('.').pop()?.toLowerCase() || '';
-                  const isPdf = ext === 'pdf';
-                  const isImg = ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext);
-
-                  if (isPdf) {
-                    return (
-                      <div className="doc-preview-pdf-wrap">
-                        <div className="ca-mobile-pdf-bar">
-                          <span>💡 Mobile PDF View:</span>
-                          <a href={docBlobUrl} target="_blank" rel="noreferrer" className="ca-mobile-pdf-open-btn">
-                            Open Reader ↗
-                          </a>
-                        </div>
-                        <PdfObject
-                          data={`${docBlobUrl}#view=FitH&toolbar=1&navpanes=0`}
-                          type="application/pdf"
-                          className="doc-preview-frame"
-                        >
-                          <PdfFrame
-                            src={`${docBlobUrl}#view=FitH&toolbar=1&navpanes=0`}
-                            title={previewDoc.title}
-                            className="doc-preview-frame"
-                            scrolling="yes"
-                          />
-                        </PdfObject>
-                      </div>
-                    );
-                  }
-
-                  if (isImg) {
-                    return (
-                      <div className="doc-preview-img-wrap">
-                        <img src={docBlobUrl} alt={previewDoc.title} className="doc-preview-img" />
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div className="doc-preview-fallback">
-                      <div className="fallback-icon">📄</div>
-                      <h4>{previewDoc.originalName}</h4>
-                      <p>This file type cannot be previewed inline in browser. You can download it directly.</p>
-                      <button
-                        type="button"
-                        className="doc-preview-action-btn primary"
-                        onClick={() => handleDownload(previewDoc)}
-                      >
-                        Download File
-                      </button>
-                    </div>
-                  );
-                })()
-              ) : (
-                <div className="doc-preview-fallback">
-                  <p>Could not load preview. Please download the document directly.</p>
-                  <button
-                    type="button"
-                    className="doc-preview-action-btn primary"
-                    onClick={() => handleDownload(previewDoc)}
-                  >
-                    Download File
-                  </button>
-                </div>
-              )}
+              <DocumentPreview
+                name={previewDoc.originalName || previewDoc.title}
+                mimeType={previewDoc.mimeType}
+                source={buildUrl(`/admin/documents/${previewDoc.id}/view`)}
+              />
             </div>
           </div>
         </div>

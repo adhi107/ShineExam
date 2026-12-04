@@ -432,10 +432,11 @@
   color: #213a61;
   border-bottom: 1px solid #dce4f0;
 }
-.test-builder .questions-list { display: grid; gap: 1rem; }
+.test-builder .questions-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 
 /* Premium Question Card */
 .test-builder .question-card {
+  min-width: 0;
   padding: 20px 24px;
   background: #ffffff;
   border: 1.5px solid #e2e8f0;
@@ -454,8 +455,30 @@
 .test-builder .question-header {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 14px;
+}
+
+.test-builder .question-card-meta,
+.test-builder .question-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.test-builder .question-card-meta {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.test-builder .question-card-actions {
+  margin-inline-start: auto;
+}
+
+.test-builder .question-card-actions .delete-icon {
+  margin-left: 0 !important;
 }
 
 /* Badges */
@@ -564,6 +587,12 @@
   line-height: 1.55;
 }
 
+.test-builder .question-text,
+.test-builder .parsed-context-body,
+.test-builder .options-list li {
+  overflow-wrap: anywhere;
+}
+
 .test-builder .parsed-context-preview {
   margin: 12px 0 14px;
   padding: 12px 14px;
@@ -596,6 +625,7 @@
 
 .test-builder .parsed-context-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 
@@ -608,8 +638,10 @@
 }
 
 .test-builder .parsed-preview-table-wrap {
+  min-width: 0;
   max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
   background: #ffffff;
@@ -617,7 +649,6 @@
 
 .test-builder .parsed-preview-table {
   width: 100%;
-  min-width: 420px;
   border-collapse: collapse;
   font-size: 13px;
 }
@@ -737,6 +768,26 @@
 
 @media (max-width: 650px) {
   .test-builder { padding: 1.25rem .85rem 6rem; }
+  .test-builder .question-card { padding: .9rem; }
+  .test-builder .question-card-meta { gap: 6px; }
+  .test-builder .question-card-meta > span { white-space: nowrap; }
+  .test-builder .question-card-actions button { height: 44px !important; }
+  .test-builder .question-card-actions .delete-icon { width: 44px !important; }
+  .test-builder .parsed-context-preview { padding: .65rem .55rem; }
+  .test-builder .parsed-preview-table th,
+  .test-builder .parsed-preview-table td {
+    min-width: 2rem;
+    padding: .45rem .3rem;
+    font-size: .78rem;
+  }
+  .test-builder .parsed-preview-table.compact-data-table {
+    table-layout: fixed;
+  }
+  .test-builder .compact-data-table :is(th, td):first-child { width: 29%; }
+  .test-builder .compact-data-table :is(th, td) {
+    padding-inline: .2rem;
+    overflow-wrap: anywhere;
+  }
   .test-builder .page-header,
   .test-builder .section-header,
   .test-builder .subsection-heading { align-items: stretch; flex-direction: column; }

@@ -13,6 +13,7 @@
     <meta name="format-detection" content="telephone=no" />
     <meta name="description" content="Victory Study Circle — Premier Competitive Exam & Test Series Platform." />
     <link rel="manifest" href="%PUBLIC_URL%/manifest.json" />
+    <link rel="stylesheet" href="%PUBLIC_URL%/portal-startup.css" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
@@ -20,6 +21,11 @@
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
-    <div id="root"></div>
+    <div id="root">
+      <div class="portal-loading" role="status">
+        <div class="portal-loading-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+        <span>Loading portal…</span>
+      </div>
+    </div>
   </body>
 </html>

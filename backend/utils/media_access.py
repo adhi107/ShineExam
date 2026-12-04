@@ -129,7 +129,10 @@ def install_media_access(app):
         from config.db import get_db
         from flask import jsonify
         relative = None
-        document_match = re.fullmatch(r"/api/(?:admin|answerer)/documents/([a-fA-F0-9]{24})/(?:view|download)", request.path)
+        document_match = re.fullmatch(
+            r"/api/(?:admin|answerer)/documents/([a-fA-F0-9]{24})/(view|download)(?:/[^/]+)?",
+            request.path,
+        )
         if document_match:
             from bson import ObjectId
             document = get_db().documents.find_one({"_id": ObjectId(document_match[1])})
@@ -147,7 +150,11 @@ def install_media_access(app):
         if not can_read_upload(relative, db, user):
             record_security_event("Protected video access denied" if relative.startswith("videos/") else "Protected document access denied")
             return jsonify({"error": "Media not found or access denied"}), 404
-        requested_download = request.path.endswith("/download") or request.args.get("download", "").lower() in {"1", "true"}
+        requested_download = (
+            (document_match is not None and document_match[2] == "download")
+            or request.path.endswith("/download")
+            or request.args.get("download", "").lower() in {"1", "true"}
+        )
         if user and user.get("role") == "answerer" and requested_download:
             org = db.organizations.find_one({"tenantId": g.tenant_id}) or {}
             policy = org.get("securityPolicy") or {}

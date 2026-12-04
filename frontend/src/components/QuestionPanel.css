@@ -71,7 +71,10 @@
 
 /* ─── Data / context tables ─── */
 .parsed-di-table-wrapper {
+  min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   margin: 10px 0 14px 0;
   border: 1px solid #e2e8f0;
@@ -653,10 +656,13 @@
   }
 
   /* DI Table scroll */
+  .parsed-di-table { min-width: 0; }
   .parsed-di-table th,
   .parsed-di-table td {
-    padding: 7px 9px !important;
+    min-width: 2rem;
+    padding: 7px 5px !important;
     font-size: 0.8rem !important;
+    white-space: normal;
   }
 }
 

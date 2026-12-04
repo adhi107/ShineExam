@@ -168,7 +168,8 @@ def get_audit_logs():
 
 
 @admin_audit_bp.get("/export")
-def export_audit_logs():
+@admin_audit_bp.get("/export/<download_filename>")
+def export_audit_logs(download_filename=None):
     """
     Export filtered audit logs as a downloadable CSV file.
     """

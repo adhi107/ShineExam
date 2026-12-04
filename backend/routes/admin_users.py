@@ -569,9 +569,10 @@ def bulk_delete_users():
 
 # Download Excel/CSV template for student creation.
 @admin_users_bp.route("/template", methods=["GET"])
+@admin_users_bp.route("/template/<download_filename>", methods=["GET"])
 @admin_users_bp.route("/template/", methods=["GET"])
 @admin_users_bp.route("/excel-template", methods=["GET"])
-def download_student_template():
+def download_student_template(download_filename=None):
     format_type = request.args.get("format", "xlsx").lower()
     
     headers = [

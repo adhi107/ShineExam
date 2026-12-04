@@ -92,8 +92,21 @@
 .students-table-wrap table {
   width: 100%;
   border-collapse: collapse;
-  white-space: nowrap;
   font-size: 13px;
+}
+
+.students-mobile-select,
+.student-field-label {
+  display: none;
+}
+
+.students-table-wrap .student-select-cell {
+  text-align: center;
+}
+
+.students-table-wrap .student-identity-cell,
+.students-table-wrap .student-contact-cell {
+  overflow-wrap: anywhere;
 }
 
 .students-table-wrap th {
@@ -118,6 +131,11 @@
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.student-cell > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .student-cell > span {
@@ -172,6 +190,7 @@
 
 .student-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

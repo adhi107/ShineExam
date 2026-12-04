@@ -1,4 +1,5 @@
-import { PdfFrame } from '../PdfPreview';
+import { DocumentPreview } from '../PdfPreview';
+import { documentDownloadUrl } from '../../services/documentFiles';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiDelete, apiGet, apiPost, apiPostForm, apiPut, buildUrl, getAuthHeaders } from "../../services/api";
 import AlertDialog, { AlertVariant } from "../AlertDialog";
@@ -1009,12 +1010,13 @@ function SeriesDetailModal({ series: initialSeries, onClose, onUpdated }: {
 // Evaluation Modal
 // ─────────────────────────────────────────────────────────────────
 
-function EvalModal({ submission, onClose, onSaved }: {
+function EvalModal({ submission, startWithPreview, onClose, onSaved }: {
   submission: Submission;
+  startWithPreview: boolean;
   onClose: () => void;
   onSaved: (s: Submission) => void;
 }) {
-  const [showDocPreview, setShowDocPreview] = useState(false);
+  const [showDocPreview, setShowDocPreview] = useState(startWithPreview);
   const [score, setScore] = useState<string>(submission.score != null ? String(submission.score) : "");
   const [maxMarks, setMaxMarks] = useState<string>(submission.maxMarks != null ? String(submission.maxMarks) : "100");
   const [feedback, setFeedback] = useState(submission.feedback || "");
@@ -1061,7 +1063,9 @@ function EvalModal({ submission, onClose, onSaved }: {
     } finally { setSaving(false); }
   };
 
-  const downloadUrl = buildUrl(`/admin/test-series/submissions/${submission.id}/download`);
+  const downloadPath = buildUrl(`/admin/test-series/submissions/${submission.id}/download`);
+  const fileName = submission.originalName || submission.filename || 'Answer sheet.pdf';
+  const downloadUrl = documentDownloadUrl(downloadPath, fileName);
 
   return (
     <div className="ats-modal-overlay" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
@@ -1101,8 +1105,6 @@ function EvalModal({ submission, onClose, onSaved }: {
                   </button>
                   <a
                     href={downloadUrl}
-                    target="_blank"
-                    rel="noreferrer"
                     className="ats-btn ats-btn-primary ats-btn-sm"
                     style={{ textDecoration: "none" }}
                     title="Download original submission file"
@@ -1137,24 +1139,15 @@ function EvalModal({ submission, onClose, onSaved }: {
               <div className="ats-preview-header">
                 <span>📄 Candidate Submission: {submission.originalName || submission.filename}</span>
                 <div style={{ display: "flex", gap: 8 }}>
-                  <a
-                    href={buildUrl(`/admin/test-series/submissions/${submission.id}/download?view=1`)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="ats-btn ats-btn-secondary ats-btn-sm"
-                    style={{ textDecoration: "none" }}
-                  >
-                    ↗ Open Full Page
-                  </a>
                   <button type="button" className="ats-btn ats-btn-secondary ats-btn-sm" onClick={() => setShowDocPreview(false)}>
                     ✕ Close
                   </button>
                 </div>
               </div>
-              <PdfFrame
-                src={buildUrl(`/admin/test-series/submissions/${submission.id}/download?view=1`)}
+              <DocumentPreview
+                source={`${downloadPath}?view=1`}
+                name={fileName}
                 className="ats-preview-iframe"
-                title="Candidate Answer Sheet Preview"
               />
             </div>
           )}
@@ -1240,7 +1233,7 @@ function SubmissionsView() {
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("");
-  const [evalTarget, setEvalTarget] = useState<Submission | null>(null);
+  const [evalTarget, setEvalTarget] = useState<{ submission: Submission; preview: boolean } | null>(null);
   const [search, setSearch] = useState("");
   const [alertState, setAlertState] = useState<{ isOpen: boolean; title: string; message: string; variant?: AlertVariant }>({
     isOpen: false, title: "", message: "", variant: "info"
@@ -1324,20 +1317,16 @@ function SubmissionsView() {
               <div className="ats-eval-actions">
                 {sub.filename ? (
                   <>
-                    <a
-                      href={buildUrl(`/admin/test-series/submissions/${sub.id}/download?view=1`)}
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => setEvalTarget({ submission: sub, preview: true })}
                       className="ats-btn ats-btn-secondary ats-btn-sm"
-                      style={{ textDecoration: "none" }}
-                      title="View student answer sheet in new tab"
+                      title="View student answer sheet"
                     >
                       <EyeIcon size={13} style={{ marginRight: 4 }} /> View
-                    </a>
+                    </button>
                     <a
-                      href={buildUrl(`/admin/test-series/submissions/${sub.id}/download`)}
-                      target="_blank"
-                      rel="noreferrer"
+                      href={documentDownloadUrl(buildUrl(`/admin/test-series/submissions/${sub.id}/download`), sub.originalName || sub.filename)}
                       className="ats-btn ats-btn-secondary ats-btn-sm"
                       style={{ textDecoration: "none" }}
                       title="Download answer sheet"
@@ -1346,7 +1335,7 @@ function SubmissionsView() {
                     </a>
                   </>
                 ) : null}
-                <button className="ats-btn ats-btn-primary ats-btn-sm" onClick={() => setEvalTarget(sub)}>
+                <button className="ats-btn ats-btn-primary ats-btn-sm" onClick={() => setEvalTarget({ submission: sub, preview: false })}>
                   <EditIcon size={13} style={{ marginRight: 4 }} />
                   {sub.status === "pending" ? "Evaluate" : "Re-Evaluate"}
                 </button>
@@ -1363,7 +1352,8 @@ function SubmissionsView() {
 
       {evalTarget && (
         <EvalModal
-          submission={evalTarget}
+          submission={evalTarget.submission}
+          startWithPreview={evalTarget.preview}
           onClose={() => setEvalTarget(null)}
           onSaved={handleEvalSaved}
         />

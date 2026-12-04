@@ -1,7 +1,9 @@
-import { PdfObject } from '../PdfPreview';
+import { DocumentPreview } from '../PdfPreview';
+import { downloadDocument } from '../../services/documentFiles';
+import { useSecurityContext } from '../../security';
 import DynamicWatermark from '../../security/DynamicWatermark';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiGet, apiPost, apiPostForm, apiPut, apiDelete, getMediaUrl } from "../../services/api";
+import { apiGet, apiPost, apiPostForm, apiPut, apiDelete, buildUrl, getMediaUrl } from "../../services/api";
 import AlertDialog, { AlertVariant } from "../AlertDialog";
 import {
   BookmarkIcon,
@@ -191,6 +193,8 @@ interface Props {
 }
 
 export const CurrentAffairsHub: React.FC<Props> = ({ isAdmin = false, userName = "student" }) => {
+  const { profile } = useSecurityContext();
+  const canDownloadHandouts = isAdmin || profile?.allowPdfDownloads !== false;
   const [articles, setArticles] = useState<CurrentAffairItem[]>([]);
   const [categories, setCategories] = useState<string[]>(CATEGORIES);
   const [selectedCategory, setSelectedCategory] = useState("All");
@@ -208,84 +212,7 @@ export const CurrentAffairsHub: React.FC<Props> = ({ isAdmin = false, userName =
   const [savedNotes, setSavedNotes] = useState<any[]>([]);
 
   // Document PDF Previewer Modal & Local Blob State
-  const [previewDoc, setPreviewDoc] = useState<{ url: string; name: string } | null>(null);
-  const [docBlobUrl, setDocBlobUrl] = useState<string | null>(null);
-  const [isLoadingBlob, setIsLoadingBlob] = useState<boolean>(false);
-
-  useEffect(() => {
-    if (!previewDoc?.url) {
-      if (docBlobUrl) {
-        URL.revokeObjectURL(docBlobUrl);
-      }
-      setDocBlobUrl(null);
-      setIsLoadingBlob(false);
-      return;
-    }
-
-    let active = true;
-    setIsLoadingBlob(true);
-
-    fetch(previewDoc.url)
-      .then((res) => {
-        if (!res.ok) throw new Error("Fetch failed");
-        return res.blob();
-      })
-      .then((blob) => {
-        if (!active) return;
-        const blobUrl = URL.createObjectURL(blob);
-        setDocBlobUrl(blobUrl);
-        setIsLoadingBlob(false);
-      })
-      .catch((err) => {
-        console.warn("Blob conversion fallback:", err);
-        if (active) {
-          setIsLoadingBlob(false);
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [previewDoc?.url]);
-
-  const handleDownloadFile = async (url: string, fileName: string, e?: React.MouseEvent) => {
-    if (e) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-    if (!url) return;
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error("Fetch failed");
-      const blob = await res.blob();
-      const blobUrl = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.style.display = "none";
-      a.href = blobUrl;
-      a.download = fileName || "document";
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        document.body.removeChild(a);
-        window.URL.revokeObjectURL(blobUrl);
-      }, 1000);
-    } catch {
-      const downloadUrl = url.includes("?")
-        ? `${url}&download=1&filename=${encodeURIComponent(fileName)}`
-        : `${url}?download=1&filename=${encodeURIComponent(fileName)}`;
-      const a = document.createElement("a");
-      a.style.display = "none";
-      a.href = downloadUrl;
-      a.download = fileName;
-      a.target = "_blank";
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        document.body.removeChild(a);
-      }, 1000);
-    }
-  };
-
+  const [previewDoc, setPreviewDoc] = useState<{ url: string; name: string; downloadSource: string } | null>(null);
   // Admin authoring state
   const [createModal, setCreateModal] = useState(false);
   const [editingArticleId, setEditingArticleId] = useState<string | null>(null);
@@ -1257,6 +1184,9 @@ export const CurrentAffairsHub: React.FC<Props> = ({ isAdmin = false, userName =
                   {activeArticle.attachments.map((att, idx) => {
                     const badge = getFormatBadge(att.name);
                     const fullUrl = getMediaUrl(att.url || att.dataUrl);
+                    const downloadSource = fullUrl.startsWith("data:")
+                      ? buildUrl(`/${isAdmin ? "admin" : "answerer"}/current-affairs/articles/${activeArticle.id}/attachments/${idx}/download`)
+                      : fullUrl;
                     return (
                       <div key={idx} className="ca-attach-download-card">
                         <div className="ca-attach-info">
@@ -1270,19 +1200,19 @@ export const CurrentAffairsHub: React.FC<Props> = ({ isAdmin = false, userName =
                           <button
                             type="button"
                             className="ca-btn ca-btn-primary"
-                            onClick={() => setPreviewDoc({ url: fullUrl, name: att.name })}
+                            onClick={() => setPreviewDoc({ url: fullUrl, name: att.name, downloadSource })}
                             title="Interactive In-App Preview"
                           >
                             View
                           </button>
-                          <button
+                          {canDownloadHandouts && <button
                             type="button"
                             className="ca-btn ca-btn-secondary"
-                            onClick={(e) => handleDownloadFile(fullUrl, att.name, e)}
+                            onClick={() => downloadDocument(downloadSource, att.name)}
                             title="Download Document"
                           >
                             <DownloadIcon size={13} style={{ marginRight: 3 }} /> Download
-                          </button>
+                          </button>}
                           {isAdmin && (
                             <button
                               type="button"
@@ -1692,120 +1622,21 @@ export const CurrentAffairsHub: React.FC<Props> = ({ isAdmin = false, userName =
                 <h3 title={previewDoc.name}>{previewDoc.name}</h3>
               </div>
               <div className="ca-doc-preview-header-actions">
-                <a
-                  className="ca-btn ca-btn-sm ca-btn-primary"
-                  href={previewDoc.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  title="Open directly in browser tab or PDF reader"
-                >
-                  ↗ Full Tab
-                </a>
-                <button
+                {canDownloadHandouts && <button
                   type="button"
                   className="ca-btn ca-btn-sm ca-btn-secondary"
-                  onClick={(e) => handleDownloadFile(previewDoc.url, previewDoc.name, e)}
-                  title="Download Document"
+                  onClick={() => downloadDocument(previewDoc.downloadSource, previewDoc.name)}
                 >
-                  <DownloadIcon size={13} style={{ marginRight: 4 }} /> Download
-                </button>
+                  <DownloadIcon size={13} /> Download
+                </button>}
                 <button className="ca-modal-close" onClick={() => setPreviewDoc(null)} title="Close preview">
                   ✕
                 </button>
               </div>
             </div>
-            <div className="ca-doc-preview-body">
-              {isLoadingBlob ? (
-                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", color: "#ffffff", gap: 14 }}>
-                  <div className="shine-btn-spinner" style={{ width: 36, height: 36, borderColor: "rgba(255,255,255,0.25)", borderTopColor: "#3b82f6" }} />
-                  <span style={{ fontSize: "0.95rem", fontWeight: 600 }}>Opening Study Document...</span>
-                </div>
-              ) : previewDoc.url.toLowerCase().endsWith(".pdf") || previewDoc.url.includes("pdf") ? (
-                <div className="ca-pdf-embed-wrapper" style={{ position: "relative" }}>
-                  <DynamicWatermark module="documents" contained />
-                  <div className="ca-mobile-doc-banner">
-                    <div className="ca-mobile-doc-info">
-                      <span className="ca-mobile-doc-icon">📑</span>
-                      <div>
-                        <strong>{previewDoc.name}</strong>
-                        <small>Tap below to view full-screen or save to mobile storage</small>
-                      </div>
-                    </div>
-                    <div className="ca-mobile-doc-actions">
-                      <a
-                        href={previewDoc.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="ca-mobile-open-direct-btn"
-                      >
-                        Open in PDF Reader ↗
-                      </a>
-                      <button
-                        type="button"
-                        className="ca-mobile-download-direct-btn"
-                        onClick={(e) => handleDownloadFile(previewDoc.url, previewDoc.name, e)}
-                      >
-                        <DownloadIcon size={13} style={{ marginRight: 4 }} /> Download
-                      </button>
-                    </div>
-                  </div>
-                  <PdfObject
-                    data={`${previewDoc.url}#view=FitH&toolbar=1&navpanes=0`}
-                    type="application/pdf"
-                    className="ca-doc-preview-iframe"
-                  >
-                    <div className="ca-pdf-fallback-box">
-                      <div style={{ fontSize: 36, marginBottom: 8 }}>📄</div>
-                      <h4 style={{ margin: "0 0 6px", color: "#0f172a" }}>{previewDoc.name}</h4>
-                      <p style={{ color: "#64748b", margin: "0 0 14px", fontSize: "0.88rem" }}>
-                        Mobile browser does not display PDF files directly inside the page. Tap below to open in your native PDF app.
-                      </p>
-                      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", justifyContent: "center" }}>
-                        <a
-                          href={previewDoc.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="ca-btn ca-btn-primary"
-                        >
-                          Open in Device PDF Reader ↗
-                        </a>
-                        <button
-                          type="button"
-                          className="ca-btn ca-btn-secondary"
-                          onClick={(e) => handleDownloadFile(previewDoc.url, previewDoc.name, e)}
-                        >
-                          <DownloadIcon size={14} style={{ marginRight: 4 }} /> Download File
-                        </button>
-                      </div>
-                    </div>
-                  </PdfObject>
-                </div>
-              ) : (
-                <div style={{ padding: 32, textAlign: "center", background: "#ffffff", height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", borderRadius: 8 }}>
-                  <div style={{ fontSize: 48, marginBottom: 12 }}>📁</div>
-                  <h4 style={{ margin: "0 0 8px", color: "#0f172a", fontSize: "1.1rem" }}>{previewDoc.name}</h4>
-                  <p style={{ color: "#64748b", maxWidth: 360, margin: "0 0 18px", fontSize: "0.88rem" }}>
-                    This study document format can be opened directly or downloaded to your device.
-                  </p>
-                  <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", justifyContent: "center" }}>
-                    <a
-                      href={previewDoc.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="ca-btn ca-btn-primary"
-                    >
-                      Open File ↗
-                    </a>
-                    <button
-                      type="button"
-                      className="ca-btn ca-btn-secondary"
-                      onClick={(e) => handleDownloadFile(previewDoc.url, previewDoc.name, e)}
-                    >
-                      <DownloadIcon size={14} style={{ marginRight: 6 }} /> Download File
-                    </button>
-                  </div>
-                </div>
-              )}
+            <div className="ca-doc-preview-body" style={{ position: "relative" }}>
+              <DocumentPreview name={previewDoc.name} source={previewDoc.url} />
+              <DynamicWatermark module="documents" contained />
             </div>
           </div>
         </div>

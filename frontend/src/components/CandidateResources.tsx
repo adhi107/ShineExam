@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { API_BASE, apiGet, apiPost, getMediaUrl } from "../services/api";
-import { isAndroidPortal } from "../platform/android";
+import { documentDownloadUrl } from "../services/documentFiles";
 import { SensitiveContent, useSecurityContext } from "../security";
 import DynamicWatermark from "../security/DynamicWatermark";
+import { DocumentPreview } from "./PdfPreview";
 import "./CandidateResources.css";
 
 export interface CandidateBookmark {
@@ -20,6 +21,7 @@ interface CandidateDocument {
   title: string;
   description: string;
   originalName: string;
+  mimeType?: string;
   size: number;
   createdAt: string;
 }
@@ -103,20 +105,16 @@ export const CandidateDocuments = ({ userId }: { userId: string }) => {
                 </div>
 
                 <div className="resource-actions">
-                  <a
+                  <button
+                    type="button"
                     className="view-resource-btn"
-                    target="_blank"
-                    rel="noreferrer"
-                    href={`${API_BASE}/answerer/documents/${document.id}/view?userId=${encodeURIComponent(userId)}`}
-                    onClick={(event) => {
-                      if (!isAndroidPortal() && ext === "PDF") { event.preventDefault(); setPreview(document); }
-                    }}
+                    onClick={() => setPreview(document)}
                   >
                     View <span>↗</span>
-                  </a>
+                  </button>
                   {profile?.allowPdfDownloads !== false && <a
                     className="download-resource-btn"
-                    href={`${API_BASE}/answerer/documents/${document.id}/download?userId=${encodeURIComponent(userId)}`}
+                    href={documentDownloadUrl(`${API_BASE}/answerer/documents/${document.id}/download?userId=${encodeURIComponent(userId)}`, document.originalName || `${document.title}.pdf`)}
                   >
                     Download <span>↓</span>
                   </a>}
@@ -132,7 +130,11 @@ export const CandidateDocuments = ({ userId }: { userId: string }) => {
             <section role="dialog" aria-modal="true" aria-label={preview.title} className="candidate-pdf-preview">
               <header><strong>{preview.title}</strong><button type="button" onClick={() => setPreview(null)}>Close</button></header>
               <div className="candidate-pdf-body">
-                <iframe title={preview.title} src={`${API_BASE}/answerer/documents/${preview.id}/view#toolbar=0&navpanes=0`} />
+                <DocumentPreview
+                  name={preview.originalName || preview.title}
+                  mimeType={preview.mimeType}
+                  source={`${API_BASE}/answerer/documents/${preview.id}/view?userId=${encodeURIComponent(userId)}`}
+                />
                 <DynamicWatermark module="documents" contained />
               </div>
             </section>

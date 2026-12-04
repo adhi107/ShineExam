@@ -1082,32 +1082,35 @@ const TestBuilder: React.FC<TestBuilderProps> = ({ onBack }) => {
                   return (
                     <div key={q.id} id={`builder-question-card-${q.id}`} className="question-card">
                       <div className="question-header">
-                        <span className="question-number">Q{index + 1}</span>
-                        <span className="question-type">{q.type.toUpperCase()}</span>
-                        <span className="question-marks">+{q.marks} marks</span>
-                        {q.negativeMarks && q.negativeMarks > 0 ? (
-                          <span className="question-neg-badge" title="Negative mark penalty for wrong answer">
-                            -{q.negativeMarks} neg
+                        <div className="question-card-meta">
+                          <span className="question-number">Q{index + 1}</span>
+                          <span className="question-type">{q.type.toUpperCase()}</span>
+                          <span className="question-marks">+{q.marks} marks</span>
+                          <span
+                            className={q.negativeMarks ? "question-neg-badge" : "question-neg-badge zero"}
+                            title={q.negativeMarks ? "Negative mark penalty for wrong answer" : "No penalty for this question"}
+                          >
+                            {q.negativeMarks && q.negativeMarks > 0 ? `-${q.negativeMarks}` : 0} neg
                           </span>
-                        ) : (
-                          <span className="question-neg-badge zero" title="No penalty for this question">
-                            0 neg
-                          </span>
-                        )}
-                        <button
-                          className="question-edit-btn"
-                          type="button"
-                          title="Edit question"
-                          onClick={() => handleEditQuestion(q)}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          className="delete-icon"
-                          onClick={() => deleteQuestion(q.id)}
-                        >
-                          ✕
-                        </button>
+                        </div>
+                        <div className="question-card-actions">
+                          <button
+                            className="question-edit-btn"
+                            type="button"
+                            title="Edit question"
+                            onClick={() => handleEditQuestion(q)}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            className="delete-icon"
+                            type="button"
+                            aria-label={`Delete question ${index + 1}`}
+                            onClick={() => deleteQuestion(q.id)}
+                          >
+                            ✕
+                          </button>
+                        </div>
                       </div>
                       <ParsedQuestionPreview
                         question={q.question}

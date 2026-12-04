@@ -878,8 +878,9 @@ def list_submissions():
 
 
 @test_series_bp.route("/submissions/<attempt_id>/download", methods=["GET"])
+@test_series_bp.route("/submissions/<attempt_id>/download/<download_filename>", methods=["GET"])
 @test_series_bp.route("/submissions/<attempt_id>/view", methods=["GET"])
-def download_submission(attempt_id):
+def download_submission(attempt_id, download_filename=None):
     """Download or view a student's descriptive submission file in browser."""
     db = get_db()
     attempt = None
@@ -943,6 +944,11 @@ def download_submission(attempt_id):
 
     is_view = request.args.get("view") in ("1", "true") or request.path.endswith("/view")
     original_name = attempt.get("originalName") or clean_name or "submission.pdf"
+    if is_view:
+        from services.document_preview import office_preview
+        preview = office_preview(target_file, original_name)
+        if preview is not None:
+            return preview
 
     ext = target_file.suffix.lower().lstrip(".")
     mime_types = {
@@ -965,7 +971,6 @@ def download_submission(attempt_id):
         download_name=original_name,
         conditional=True
     )
-    resp.headers["Access-Control-Allow-Origin"] = "*"
     resp.headers["Access-Control-Allow-Methods"] = "GET, HEAD, OPTIONS"
     resp.headers["Access-Control-Expose-Headers"] = "Content-Disposition, Content-Type, Content-Length"
     resp.headers.pop("X-Frame-Options", None)

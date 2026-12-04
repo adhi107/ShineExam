@@ -140,6 +140,12 @@ def create_app() -> Flask:
 
         as_attachment = request.args.get("download") in ("1", "true")
         download_name = request.args.get("filename") or os.path.basename(filename)
+        if not as_attachment and clean_name.startswith("attachments/") and request.args.get("preview") == "pdf":
+            from pathlib import Path
+            from services.document_preview import office_preview
+            preview = office_preview(Path(file_path), download_name)
+            if preview is not None:
+                return preview
 
         resp = send_file(
             file_path,

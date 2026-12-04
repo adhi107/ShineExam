@@ -1,0 +1,38 @@
+.portal-loading {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  background: #f7faff;
+  color: #29436d;
+  font: 600 0.9rem/1.4 system-ui, sans-serif;
+}
+
+.portal-loading-dots {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  height: 20px;
+}
+
+.portal-loading-dots span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #315fd1;
+  animation: portal-dot-bounce 0.9s ease-in-out infinite;
+}
+
+.portal-loading-dots span:nth-child(2) { animation-delay: 0.12s; }
+.portal-loading-dots span:nth-child(3) { animation-delay: 0.24s; }
+
+@keyframes portal-dot-bounce {
+  0%, 65%, 100% { transform: translateY(0); opacity: 0.6; }
+  30% { transform: translateY(-8px); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-loading-dots span { animation: none; }
+}

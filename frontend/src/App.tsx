@@ -198,7 +198,14 @@ function MainAppRoutes() {
   // Global inactivity auto-logout tracker
   useInactivityLogout({ onLogout: handleLogout, isLoggedIn });
 
-  if (restoringSession) return <div role="status" style={{ padding: 24 }}>Loading examination portal…</div>;
+  if (restoringSession) {
+    return (
+      <div className="portal-loading" role="status">
+        <div className="portal-loading-dots" aria-hidden="true"><span /><span /><span /></div>
+        <span>Loading portal…</span>
+      </div>
+    );
+  }
 
   if (sessionDenied) {
     return <SessionDeniedPage message={sessionDenied} onLogout={handleLogout} />;

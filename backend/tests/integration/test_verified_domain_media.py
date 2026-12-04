@@ -57,7 +57,14 @@ def test_verified_domain_login_media_and_device_release(real_system, monkeypatch
     assert a.get(view, base_url=origin_a, headers={"Authorization": "Bearer " + original_token}).status_code == 401
     assert a.get(view, base_url=origin_a).status_code == 200
     assert a.get(view.replace("/view", "/download"), base_url=origin_a).status_code == 403
+    named = view.replace("/view", "/download/Study%20Guide.pdf")
+    assert a.get(named, base_url=origin_a).status_code == 403
     assert b.get(view, base_url=origin_b).status_code != 200
+    assert b.get(named, base_url=origin_b).status_code != 200
+    db.organizations.update_one({"tenantId": "A"}, {"$set": {"securityPolicy.allowPdfDownloads": True}})
+    download = a.get(named, base_url=origin_a)
+    assert download.status_code == 200 and download.headers["Content-Disposition"].startswith("attachment")
+    assert download.data == (documents / "fixture.pdf").read_bytes()
     stream = "/api/answerer/classes/stream/fixture.webm"
     response = a.get(stream, base_url=origin_a, headers={"Range": "bytes=0-3"})
     assert response.status_code == 206 and response.data == b"0123"
@@ -65,6 +72,59 @@ def test_verified_domain_login_media_and_device_release(real_system, monkeypatch
     assert a.post("/api/auth/logout", base_url=origin_a).status_code == 200
     assert a.get(view, base_url=origin_a).status_code == 401
     assert login(second_device, origin_a, "student-a").status_code == 200
+
+
+def test_office_document_preview_preserves_access_and_original(real_system, monkeypatch, tmp_path):
+    from routes import learning_resources
+    from services.parser_v2 import source_extraction
+    from utils import media_access
+
+    directory = tmp_path / "documents"
+    directory.mkdir()
+    original = b"office transport fixture"
+    (directory / "office.docx").write_bytes(original)
+    monkeypatch.setattr(learning_resources, "UPLOAD_DIR", directory)
+    monkeypatch.setattr(media_access, "UPLOAD_ROOT", tmp_path)
+    rendered = b"%PDF-1.4 converted preview"
+    monkeypatch.setattr(source_extraction, "convert_legacy_office", lambda data, ext: rendered if data == original and ext == "docx" else b"")
+
+    db = real_system.db
+    identifier = db.documents.insert_one({"tenantId": "A", "filename": "office.docx", "originalName": "office.docx"}).inserted_id
+    db.document_assignments.insert_one({"tenantId": "A", "documentId": identifier, "userId": "student-a"})
+    student_path = f"/api/answerer/documents/{identifier}"
+    admin_path = f"/api/admin/documents/{identifier}"
+    student = real_system.login()
+    admin = real_system.login("admin-a")
+    other_tenant = real_system.login("student-b", "B")
+    client = real_system.app.test_client()
+    for path, headers in ((student_path, student), (admin_path, admin)):
+        preview = client.get(path + "/view?preview=pdf", headers=headers)
+        assert preview.status_code == 200 and preview.mimetype == "application/pdf"
+        assert preview.data == rendered
+        assert {"private", "no-store"}.issubset(preview.cache_control)
+        assert client.get(path + "/download/office.docx", headers=headers).data == original
+    assert client.get(student_path + "/view?preview=pdf", headers=other_tenant).status_code != 200
+
+
+def test_embedded_handout_download_uses_publication_and_tenant_policy(real_system):
+    db = real_system.db
+    article_id = db.current_affairs.insert_one({
+        "tenantId": "A", "status": "published",
+        "attachments": [{"name": "Handout.pdf", "dataUrl": "data:application/pdf;base64,JVBERg=="}],
+    }).inserted_id
+    client = real_system.app.test_client()
+    student = real_system.login()
+    other_tenant = real_system.login("student-b", "B")
+    url = f"/api/answerer/current-affairs/articles/{article_id}/attachments/0/download/Handout.pdf"
+    response = client.get(url, headers=student)
+    assert response.status_code == 200 and response.data == b"%PDF"
+    assert response.headers["Content-Disposition"].startswith("attachment")
+    assert client.get(url, headers=other_tenant).status_code == 404
+    db.organizations.update_one({"tenantId": "A"}, {"$set": {"securityPolicy.allowPdfDownloads": False}})
+    assert client.get(url, headers=student).status_code == 403
+    db.organizations.update_one({"tenantId": "A"}, {"$set": {"securityPolicy.allowPdfDownloads": True}})
+    db.current_affairs.update_one({"_id": article_id}, {"$set": {"status": "draft"}})
+    assert client.get(url, headers=student).status_code == 404
 
 
 def test_domain_onboarding_requires_super_admin_and_verification(real_system, monkeypatch):

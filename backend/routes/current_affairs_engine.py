@@ -10,7 +10,9 @@ Features:
 - Student Reader with bookmarks, private personal notes, revision filters & reading analytics
 """
 
+import base64
 import io
+import mimetypes
 import re
 import json
 from datetime import datetime
@@ -18,7 +20,7 @@ import hashlib
 from pathlib import Path
 import uuid
 from bson import ObjectId
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request, send_file
 from werkzeug.utils import secure_filename
 
 # ── Document Extraction Libraries ──────────────────────────────────────────
@@ -430,6 +432,40 @@ def get_article(article_id):
     doc["viewsCount"] = doc.get("viewsCount", 0) + 1
 
     return jsonify({"article": to_jsonable(_serialize(doc))})
+
+
+@ca_engine_bp.get("/articles/<article_id>/attachments/<int:index>/download")
+@ca_engine_bp.get("/articles/<article_id>/attachments/<int:index>/download/<download_filename>")
+def download_embedded_attachment(article_id, index, download_filename=None):
+    if not ObjectId.is_valid(article_id):
+        return jsonify({"error": "Invalid article ID"}), 400
+    db = get_db()
+    query = {"_id": ObjectId(article_id)}
+    if g.current_user["role"] == "answerer":
+        query["status"] = "published"
+        organization = db.organizations.find_one({"tenantId": g.tenant_id}) or {}
+        if (organization.get("securityPolicy") or {}).get("allowPdfDownloads") is False:
+            return jsonify({"error": "Download is disabled by your organization"}), 403
+    article = db.current_affairs.find_one(query, {"attachments": 1})
+    attachments = (article or {}).get("attachments") or []
+    if index >= len(attachments) or not isinstance(attachments[index], dict):
+        return jsonify({"error": "Attachment not found"}), 404
+    attachment = attachments[index]
+    data_url = str(attachment.get("dataUrl") or attachment.get("url") or "")
+    header, separator, encoded = data_url.partition(",")
+    if not separator or not header.startswith("data:") or not header.endswith(";base64"):
+        return jsonify({"error": "Attachment file is missing"}), 404
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        return jsonify({"error": "Attachment could not be decoded"}), 422
+    name = secure_filename(attachment.get("name") or "handout") or "handout"
+    response = send_file(
+        io.BytesIO(data), as_attachment=True, download_name=name,
+        mimetype=mimetypes.guess_type(name)[0] or "application/octet-stream",
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @ca_engine_bp.route("/upload-attachment", methods=["POST"])

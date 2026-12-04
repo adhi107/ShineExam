@@ -7,6 +7,7 @@ from flask import Blueprint, g, jsonify, request, send_file
 from werkzeug.utils import secure_filename
 
 from config.db import get_db
+from services.document_preview import office_preview
 from utils.json import to_jsonable
 from utils.tenant import get_request_tenant_id, build_tenant_filter
 
@@ -77,6 +78,9 @@ def admin_view_document(document_id):
     if not doc: return jsonify({"error": "Document not found"}), 404
     path = UPLOAD_DIR / doc.get("filename", "")
     if not path.is_file(): return jsonify({"error": "Document file is missing"}), 404
+    preview = office_preview(path, doc.get("originalName") or path.name)
+    if preview is not None:
+        return preview
     mimetype = doc.get("mimeType")
     if not mimetype or mimetype == "application/octet-stream":
         ext = path.suffix.lower()
@@ -84,15 +88,15 @@ def admin_view_document(document_id):
         elif ext in (".png", ".jpg", ".jpeg"): mimetype = f"image/{ext.replace('.', '')}"
         elif ext == ".txt": mimetype = "text/plain"
     resp = send_file(path, as_attachment=False, download_name=doc.get("originalName") or path.name, mimetype=mimetype)
-    resp.headers["Access-Control-Allow-Origin"] = "*"
-    resp.headers["Content-Disposition"] = f'inline; filename="{doc.get("originalName") or path.name}"'
+    resp.headers["Cache-Control"] = "private, no-store"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers.pop("X-Frame-Options", None)
     return resp
 
 
 @admin_documents_bp.get("/<document_id>/download")
-def admin_download_document(document_id):
+@admin_documents_bp.get("/<document_id>/download/<download_filename>")
+def admin_download_document(document_id, download_filename=None):
     db = get_db()
     try: oid = ObjectId(document_id)
     except Exception: return jsonify({"error": "Invalid document id"}), 400
@@ -138,7 +142,8 @@ def candidate_documents():
 
 
 @answerer_resources_bp.get("/documents/<document_id>/download")
-def download_document(document_id):
+@answerer_resources_bp.get("/documents/<document_id>/download/<download_filename>")
+def download_document(document_id, download_filename=None):
     user_id=g.current_user["userId"];db=get_db()
     try: oid=ObjectId(document_id)
     except Exception: return jsonify({"error":"Invalid document id"}),400
@@ -168,6 +173,9 @@ def view_document(document_id):
     path = UPLOAD_DIR / doc.get("filename", "")
     if not path.is_file():
         return jsonify({"error": "Document file is missing"}), 404
+    preview = office_preview(path, doc.get("originalName") or path.name)
+    if preview is not None:
+        return preview
     mimetype = doc.get("mimeType")
     if not mimetype or mimetype == "application/octet-stream":
         ext = path.suffix.lower()

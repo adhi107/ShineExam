@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { apiGet, buildUrl, getAuthHeaders } from "../services/api";
+import { apiGet, buildUrl } from "../services/api";
+import { documentDownloadUrl } from "../services/documentFiles";
 import { formatIndiaTimestamp } from "../utils/indiaTime";
 import "./AuditLogs.css";
 
@@ -45,8 +46,6 @@ const AuditLogs: React.FC = () => {
   });
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState("");
-  const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [refresh, setRefresh] = useState(0);
@@ -106,28 +105,7 @@ const AuditLogs: React.FC = () => {
     setRefresh((value) => value + 1);
   };
 
-  const handleExportCSV = async () => {
-    setExporting(true);
-    setExportError(false);
-    try {
-      const response = await fetch(buildUrl(`/admin/audit-logs/export?${filters.toString()}`), {
-        headers: getAuthHeaders(), credentials: "include", cache: "no-store",
-      });
-      if (!response.ok) throw new Error("Audit export failed");
-      const url = URL.createObjectURL(await response.blob());
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "Shine_Exam_Audit_Logs.csv";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch {
-      setExportError(true);
-    } finally {
-      setExporting(false);
-    }
-  };
+  const auditDownload = documentDownloadUrl(buildUrl(`/admin/audit-logs/export?${filters.toString()}`), "Shine_Exam_Audit_Logs.csv");
 
   const resetFilters = () => {
     setSearch("");
@@ -178,16 +156,13 @@ const AuditLogs: React.FC = () => {
           <p>Complete historical log of logins, candidate activities, test events, and security triggers.</p>
         </div>
         <div className="header-action-group">
-          <button type="button" className="csv-export-btn" disabled={exporting} onClick={handleExportCSV}>
-            {exporting ? "Exporting…" : "Export CSV"}
-          </button>
+          <a className="csv-export-btn" href={auditDownload}>Export CSV</a>
           <button type="button" className="refresh-btn" onClick={() => setRefresh((value) => value + 1)}>
             ↻ Refresh
           </button>
         </div>
       </header>
       {loadError && <p role="alert">{loadError}</p>}
-      {exportError && <p role="alert">Could not export audit logs. Try again.</p>}
 
       {/* Metric Cards */}
       <div className="audit-stats-grid">

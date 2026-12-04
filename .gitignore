@@ -12,6 +12,7 @@ backend/logs/
 # Build
 dist/
 build/
+frontend/public/pdf-assets/
 
 # OS
 .DS_Store

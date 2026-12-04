@@ -322,6 +322,124 @@
   background: #f8faff !important;
 }
 
+@media (max-width: 1199px) {
+  .students-admin-page .students-table-wrap {
+    overflow: visible;
+  }
+
+  .students-mobile-select {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 8px 14px;
+    border-bottom: 1px solid #e2e8f0;
+    color: #334155;
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .students-table-wrap table {
+    display: block;
+    white-space: normal;
+  }
+
+  .students-table-wrap thead {
+    display: none;
+  }
+
+  .students-table-wrap tbody {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 335px), 1fr));
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .students-table-wrap tbody tr {
+    display: grid;
+    grid-template-columns: 1.5rem repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "select identity identity"
+      "status status status"
+      "batch batch course"
+      "contact contact contact"
+      "attempts attempts validity"
+      "actions actions actions";
+    align-content: start;
+    gap: 10px;
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    background: #fff;
+  }
+
+  .students-admin-page .students-table-wrap td {
+    min-width: 0;
+    padding: 0 !important;
+    border: 0 !important;
+    overflow-wrap: anywhere;
+    white-space: normal !important;
+  }
+
+  .students-admin-page .students-table-wrap tr:hover td {
+    background: transparent !important;
+  }
+
+  .student-field-label {
+    display: block;
+    margin-bottom: 3px;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .student-select-cell { grid-area: select; align-self: center; }
+  .student-identity-cell { grid-area: identity; }
+  .student-status-cell { grid-area: status; }
+  .student-batch-cell { grid-area: batch; }
+  .student-course-cell { grid-area: course; }
+  .student-contact-cell { grid-area: contact; }
+  .student-attempts-cell { grid-area: attempts; }
+  .student-validity-cell { grid-area: validity; }
+  .student-actions-cell { grid-area: actions; }
+
+  .students-table-wrap .student-identity-cell strong,
+  .students-table-wrap .student-identity-cell code,
+  .students-table-wrap .student-contact-cell div {
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+  }
+
+  .students-table-wrap .stream-tag,
+  .students-table-wrap .batch-pill-badge {
+    max-width: 100%;
+    white-space: normal !important;
+  }
+
+  .students-table-wrap .student-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .students-table-wrap .student-actions button {
+    min-height: 44px;
+    padding-inline: 4px;
+  }
+
+  .students-admin-page .pagination-controls {
+    max-width: 100%;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 480px) {
+  .students-admin-page .students-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
 /* ── Student Cell Avatar ── */
 .student-cell > span {
   width: 34px !important;

@@ -78,7 +78,7 @@ export const renderFormattedContent = (content: string, sourceImages = false) =>
     });
 
     blocks.push(
-      <div key={key} className="parsed-di-table-wrapper">
+      <div key={key} className="parsed-di-table-wrapper" role="region" aria-label="Question data table" tabIndex={0}>
         <table className="parsed-di-table">
           <thead>
             <tr>

@@ -1,4 +1,4 @@
-import { PdfFrame } from '../PdfPreview';
+import { DocumentPreview } from '../PdfPreview';
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { apiPostForm } from "../../services/api";
 import "./EssayAnswerUploader.css";
@@ -521,8 +521,6 @@ export const EssayAnswerUploader: React.FC<EssayAnswerUploaderProps> = ({
               <div className="preview-header-actions">
                 <a
                   href={previewAttachment.url}
-                  target="_blank"
-                  rel="noreferrer"
                   className="preview-btn-download"
                   download={previewAttachment.name}
                 >
@@ -551,9 +549,10 @@ export const EssayAnswerUploader: React.FC<EssayAnswerUploaderProps> = ({
                   />
                 </div>
               ) : isPdfFile(previewAttachment) ? (
-                <PdfFrame
-                  src={`${previewAttachment.url}#toolbar=0`}
-                  title={previewAttachment.name}
+                <DocumentPreview
+                  source={previewAttachment.url}
+                  name={previewAttachment.name}
+                  mimeType="application/pdf"
                   className="preview-pdf-frame"
                 />
               ) : (

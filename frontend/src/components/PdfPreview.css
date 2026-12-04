@@ -1,0 +1,82 @@
+.portal-document-preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 12rem;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #f3f6fb;
+  color: #20334f;
+}
+
+.portal-document-message {
+  margin: 0;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.portal-pdf-controls,
+.portal-pdf-controls > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.portal-pdf-controls {
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 6px;
+  border-bottom: 1px solid #dae3f1;
+  background: #fff;
+  font-size: 0.82rem;
+}
+
+.portal-pdf-controls button {
+  min-width: 36px;
+  min-height: 36px;
+  border: 1px solid #cbd8ec;
+  border-radius: 7px;
+  background: #f7faff;
+  color: #1e4091;
+  font: inherit;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.portal-pdf-controls button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.portal-pdf-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+}
+
+.portal-pdf-page canvas {
+  display: block;
+  max-width: none;
+  height: auto;
+  margin: auto;
+  background: #fff;
+}
+
+.portal-document-image {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
+  object-fit: contain;
+}
+
+.portal-document-text {
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

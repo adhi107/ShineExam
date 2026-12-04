@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { API_BASE, apiGet, apiPost, apiPut, apiDelete, apiPostForm } from "../services/api";
 import { normalizeSearchText } from "../utils/filterUtils";
+import { downloadDocument } from "../services/documentFiles";
 import ConfirmDialog, { DialogVariant } from "./ConfirmDialog";
 import "./UserManagement.css";
 import "./UserManagementFilters.css";
@@ -277,6 +278,14 @@ const UserManagement: React.FC = () => {
     const start = (currentPage - 1) * pageSize;
     return visible.slice(start, start + pageSize);
   }, [visible, currentPage, pageSize]);
+  const pageStudentIds = paginatedStudents.map(student => student.id || student.userId);
+  const pageSelected = pageStudentIds.length > 0 && pageStudentIds.every(id => selectedStudentIds.includes(id));
+  const selectPage = (selected: boolean) => {
+    setSelectedStudentIds(previous => selected
+      ? Array.from(new Set([...previous, ...pageStudentIds]))
+      : previous.filter(id => !pageStudentIds.includes(id))
+    );
+  };
 
   const active = students.filter(student => student.isActive).length;
 
@@ -522,8 +531,7 @@ const UserManagement: React.FC = () => {
   const date = (value?: string) => value ? new Date(value).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—";
 
   const handleDownloadTemplate = (format: "xlsx" | "csv" = "xlsx") => {
-    const url = `${API_BASE}/admin/users/template?format=${format}`;
-    window.open(url, "_blank");
+    downloadDocument(`${API_BASE}/admin/users/template?format=${format}`, `Student-Import-Template.${format}`);
   };
 
   const handleBulkUpload = async () => {
@@ -742,42 +750,45 @@ const UserManagement: React.FC = () => {
           </div>
         ) : (
           <div className="students-table-wrap">
-            <table>
+            <label className="students-mobile-select">
+              <input
+                type="checkbox"
+                className="table-select-checkbox"
+                checked={pageSelected}
+                onChange={event => selectPage(event.target.checked)}
+              />
+              Select this page
+            </label>
+            <table role="table" aria-label="Students">
               <thead>
                 <tr>
-                  <th style={{ width: "36px", textAlign: "center" }}>
+                  <th scope="col" style={{ width: "36px", textAlign: "center" }}>
                     <input
                       type="checkbox"
                       className="table-select-checkbox"
-                      checked={paginatedStudents.length > 0 && paginatedStudents.every(s => selectedStudentIds.includes(s.id || s.userId))}
-                      onChange={e => {
-                        if (e.target.checked) {
-                          const ids = paginatedStudents.map(s => s.id || s.userId);
-                          setSelectedStudentIds(prev => Array.from(new Set([...prev, ...ids])));
-                        } else {
-                          const ids = new Set(paginatedStudents.map(s => s.id || s.userId));
-                          setSelectedStudentIds(prev => prev.filter(id => !ids.has(id)));
-                        }
-                      }}
+                      aria-label="Select this page"
+                      checked={pageSelected}
+                      onChange={event => selectPage(event.target.checked)}
                     />
                   </th>
-                  <th>Student</th>
-                  <th>Batch</th>
-                  <th>Course</th>
-                  <th>Contact</th>
-                  <th>Attempts</th>
-                  <th>Valid until</th>
-                  <th>Status</th>
-                  <th>Actions</th>
+                  <th scope="col">Student</th>
+                  <th scope="col">Batch</th>
+                  <th scope="col">Course</th>
+                  <th scope="col">Contact</th>
+                  <th scope="col">Attempts</th>
+                  <th scope="col">Valid until</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {paginatedStudents.map(student => (
-                  <tr key={student.id}>
-                    <td style={{ textAlign: "center" }}>
+                  <tr key={student.id || student.userId} role="row">
+                    <td role="cell" className="student-select-cell">
                       <input
                         type="checkbox"
                         className="table-select-checkbox"
+                        aria-label={`Select ${student.name || student.userId}`}
                         checked={selectedStudentIds.includes(student.id || student.userId)}
                         onChange={e => {
                           const sid = student.id || student.userId;
@@ -789,7 +800,7 @@ const UserManagement: React.FC = () => {
                         }}
                       />
                     </td>
-                    <td>
+                    <td role="cell" className="student-identity-cell">
                       <div className="student-cell">
                         <span>{(student.name || student.userId).charAt(0).toUpperCase()}</span>
                         <div>
@@ -798,12 +809,14 @@ const UserManagement: React.FC = () => {
                         </div>
                       </div>
                     </td>
-                    <td>
+                    <td role="cell" className="student-batch-cell">
+                      <span className="student-field-label">Batch</span>
                       <span className="batch-pill-badge">
                         {student.batch || "Batch-A"}
                       </span>
                     </td>
-                    <td>
+                    <td role="cell" className="student-course-cell">
+                      <span className="student-field-label">Course</span>
                       <span className={`stream-tag stream-${
                         (student.courseStream || "").toLowerCase().includes("combo") ? "combo" :
                         (student.courseStream || "").toLowerCase().includes("ssc") ? "ssc" :
@@ -815,28 +828,35 @@ const UserManagement: React.FC = () => {
                       </span>
                       {student.section && <small style={{ display: "block", color: "#64748b", fontSize: "11px", marginTop: "2px" }}>{student.section}</small>}
                     </td>
-                    <td>
+                    <td role="cell" className="student-contact-cell">
+                      <span className="student-field-label">Contact</span>
                       <div>
                         <div style={{ fontSize: "12px", color: "#334155" }}>{student.email || "—"}</div>
                         {student.mobile && <small style={{ fontSize: "11px", color: "#64748b" }}>{student.mobile}</small>}
                       </div>
                     </td>
-                    <td><strong>{student.attempts || 0}</strong></td>
-                    <td>{date(student.validUntil)}</td>
-                    <td>
+                    <td role="cell" className="student-attempts-cell">
+                      <span className="student-field-label">Attempts</span>
+                      <strong>{student.attempts || 0}</strong>
+                    </td>
+                    <td role="cell" className="student-validity-cell">
+                      <span className="student-field-label">Valid until</span>
+                      {date(student.validUntil)}
+                    </td>
+                    <td role="cell" className="student-status-cell">
                       <span className={`student-status ${student.isActive ? "active" : "blocked"}`}>
                         {student.isActive 
-                          ? "● Active" 
+                          ? "Active"
                           : student.statusReason === "security_violation_screenshot"
-                          ? "● Suspended (Screenshot)"
+                          ? "Suspended (Screenshot)"
                           : student.statusReason === "security_violation_recording"
-                          ? "● Suspended (Recording)"
+                          ? "Suspended (Recording)"
                           : student.isExpired 
-                          ? "● Expired" 
-                          : "● Blocked"}
+                          ? "Expired"
+                          : "Blocked"}
                       </span>
                     </td>
-                    <td>
+                    <td role="cell" className="student-actions-cell">
                       <div className="student-actions">
                         <button onClick={() => openEdit(student)}>Edit</button>
                         <button className={student.isActive ? "block" : "unblock"} onClick={() => toggleBlock(student)}>
