@@ -2,6 +2,10 @@
 from datetime import datetime, timedelta, timezone
 
 from bson import ObjectId
+from bson.json_util import dumps
+
+from config.settings import settings
+from scripts.inspect_assessment_storage import inspect
 
 
 def test_legacy_exams_list_open_and_resume_without_rewriting_data(real_system):
@@ -113,3 +117,68 @@ def test_student_with_only_a_paper_assignment_sees_only_that_paper(real_system):
     assert client.get(detail_path + f"/papers/{paper_id}/start?userId=student-a", headers=student).status_code == 200
     assert client.get("/api/answerer/test-series?userId=student-b",
                       headers=real_system.login("student-b", "B")).json["series"] == []
+
+
+def test_existing_question_and_answer_details_survive_legacy_fields_and_invalid_edits(real_system):
+    db = real_system.db
+    exam = {"_id": ObjectId(), "tenantId": "A", "testName": "Existing test", "duration": "45",
+            "questionCount": None, "negativeMarks": None, "status": "active"}
+    db.exams.insert_one(exam)
+    exam_id = str(exam["_id"])
+    question = {"tenantId": "A", "examId": exam_id, "qid": "q1", "question": "Existing question",
+                "correctAnswer": "B", "marks": None, "negativeMarks": ""}
+    db.questions.insert_one(question)
+    db.questions.insert_one({**question, "_id": ObjectId(), "tenantId": "B", "qid": "other"})
+    attempt_id = ObjectId()
+    result_id = db.results.insert_one({
+        "tenantId": "A", "examId": exam_id, "attemptId": str(attempt_id), "userId": "student-a",
+        "percentage": None, "totalMarks": None, "timeSpentSec": "", "questionReview": [
+            {"questionId": "q1", "userAnswer": "A", "correctAnswer": "B", "timeSpentSec": ""},
+        ],
+    }).inserted_id
+    db.results.insert_one({"tenantId": "A", "examId": exam["_id"], "userId": "student-a",
+                           "percentage": "bad", "questionReview": None})
+
+    client = real_system.app.test_client()
+    admin = real_system.login("admin-a")
+    student = real_system.login()
+    exam_url = f"/api/admin/exams/{exam_id}"
+    detail = client.get(exam_url, headers=admin)
+    assert detail.status_code == 200
+    assert [(q["id"], q["correctAnswer"]) for q in detail.json["test"]["questions"]] == [("q1", "B")]
+
+    report = client.get("/api/admin/results/tests", headers=admin)
+    assert report.status_code == 200 and report.json["tests"][0]["totalAttempts"] == 2
+    detail = client.get(f"/api/admin/results/{result_id}", headers=admin)
+    assert detail.status_code == 200 and detail.json["result"]["questionReview"][0]["userAnswer"] == "A"
+    detail = client.get(f"/api/answerer/results/{attempt_id}", headers=student)
+    assert detail.status_code == 200
+    assert detail.json["result"]["questionReview"][0]["question"] == "Existing question"
+
+    for invalid in ([], [{"id": "q1", "marks": "bad"}]):
+        response = client.put(exam_url, headers=admin,
+                              json={"testName": "Replacement", "duration": 45, "sections": [], "questions": invalid})
+        assert response.status_code == 400
+        assert db.exams.find_one({"_id": exam["_id"]}) == exam
+        assert db.questions.find_one({"_id": question["_id"]}) == question
+
+
+def test_storage_report_finds_link_and_snapshot_mismatches(real_system, monkeypatch, tmp_path):
+    db = real_system.db
+    backup = db.client[f"{db.name}_backup"]
+    exam_id = db.exams.insert_one({"tenantId": "A", "name": "Private title"}).inserted_id
+    question_id = db.questions.insert_one({"examId": str(exam_id), "correctAnswer": "Private answer"}).inserted_id
+    backup.exams.insert_one({"_id": exam_id, "tenantId": "A"})
+    snapshot = tmp_path / "snapshot.json"
+    snapshot.write_text(dumps({"exams": [{"_id": exam_id}],
+                               "questions": [{"_id": question_id}, {"_id": ObjectId()}]}), encoding="utf-8")
+    monkeypatch.setattr(settings, "DB_NAME", db.name)
+
+    report = inspect(db.client, snapshot)
+    assert report["backend_database"] == db.name
+    assert report["assessment_links"]["questions"] == {"parent in different tenant": 1}
+    assert report["other_databases_with_assessments"][backup.name]["exams"] == 1
+    comparison = report["snapshot_overlap_in_backend_database"]
+    assert comparison["questions"] == {"snapshot_records": 2, "same_id_present": 1, "same_id_absent": 1}
+    assert "Private" not in str(report)
+    assert db.questions.find_one({"_id": question_id})["correctAnswer"] == "Private answer"

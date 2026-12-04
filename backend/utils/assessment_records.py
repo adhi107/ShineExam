@@ -46,3 +46,9 @@ def stored_float(value, default=0.0):
 
 def exam_name(exam):
     return str(exam.get("name") or exam.get("testName") or "Untitled Test")
+
+
+def review_records(value):
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]

@@ -2,6 +2,7 @@ from flask import Blueprint, jsonify
 from bson import ObjectId
 from typing import Optional
 from config.db import get_db
+from utils.assessment_records import exam_name, reference_values, review_records, stored_float, stored_int
 from utils.json import to_jsonable
 from utils.tenant import get_request_tenant_id, build_tenant_filter
 
@@ -84,24 +85,26 @@ def _question_time_benchmarks(db, exam_id, review, total_time_spent=0, stored_q_
     if isinstance(exam_id, str) and ObjectId.is_valid(exam_id):
         exam_match.append({"examId": ObjectId(exam_id)})
     cohort = list(db.results.find({"$or": exam_match}, {"questionReview": 1, "percentage": 1, "userId": 1}))
-    topper = max(cohort, key=lambda row: float(row.get("percentage", 0)), default=None)
-    topper_times = {str(item.get("questionId")): int(item.get("timeSpentSec", 0) or 0) for item in (topper or {}).get("questionReview", [])}
+    topper = max(cohort, key=lambda row: stored_float(row.get("percentage")), default=None)
+    topper_times = {str(item.get("questionId")): stored_int(item.get("timeSpentSec"))
+                    for item in review_records((topper or {}).get("questionReview"))}
     values = {}
     for result in cohort:
-        for item in result.get("questionReview", []):
-            seconds = int(item.get("timeSpentSec", 0) or 0)
+        for item in review_records(result.get("questionReview")):
+            seconds = stored_int(item.get("timeSpentSec"))
             if seconds > 0:
                 values.setdefault(str(item.get("questionId")), []).append(seconds)
 
-    stored_q_times = stored_q_times or {}
-    total_review_time = sum(int(it.get("timeSpentSec", 0) or 0) for it in (review or []))
+    stored_q_times = stored_q_times if isinstance(stored_q_times, dict) else {}
+    review = review_records(review)
+    total_review_time = sum(stored_int(it.get("timeSpentSec")) for it in review)
     fallback_per_q = 0
     if total_review_time == 0 and total_time_spent > 0 and review:
         answered_cnt = sum(1 for it in review if it.get("userAnswer"))
         fallback_per_q = max(1, round(total_time_spent / max(1, answered_cnt or len(review))))
 
     enriched = []
-    for source in review or []:
+    for source in review:
         item = dict(source)
         qid = str(item.get("questionId"))
         times = values.get(qid, [])
@@ -109,9 +112,9 @@ def _question_time_benchmarks(db, exam_id, review, total_time_spent=0, stored_q_
         item["topperTimeSec"] = topper_times.get(qid, 0)
         item["topperUserId"] = (topper or {}).get("userId", "")
 
-        q_time = int(item.get("timeSpentSec", 0) or 0)
+        q_time = stored_int(item.get("timeSpentSec"))
         if q_time <= 0:
-            q_time = int(stored_q_times.get(qid, 0) or 0)
+            q_time = stored_int(stored_q_times.get(qid))
         if q_time <= 0 and fallback_per_q > 0:
             if item.get("userAnswer"):
                 q_time = fallback_per_q
@@ -126,10 +129,10 @@ def analytics_overview():
     tenant_id = get_request_tenant_id()
     tenant_filter = build_tenant_filter(tenant_id)
     
-    tenant_exams = list(db.exams.find(tenant_filter, {"name": 1}))
+    tenant_exams = list(db.exams.find(tenant_filter, {"name": 1, "testName": 1}))
     tenant_exam_ids = [e["_id"] for e in tenant_exams]
     tenant_exam_str_ids = [str(e["_id"]) for e in tenant_exams]
-    exams = {str(row["_id"]): row.get("name", "Untitled Test") for row in tenant_exams}
+    exams = {str(row["_id"]): exam_name(row) for row in tenant_exams}
 
     if tenant_id and tenant_id not in ("all", "global"):
         results_filter = {
@@ -151,7 +154,7 @@ def analytics_overview():
     ]
     trend = {}
     for row in results:
-        percentage = float(row.get("percentage", 0))
+        percentage = stored_float(row.get("percentage"))
         for band in bands:
             if band["min"] <= percentage < band["max"]:
                 band["count"] += 1
@@ -168,18 +171,18 @@ def analytics_overview():
     ]
 
     toppers = []
-    for row in sorted(results, key=lambda item: float(item.get("percentage", 0)), reverse=True)[:10]:
+    for row in sorted(results, key=lambda item: stored_float(item.get("percentage")), reverse=True)[:10]:
         user = _find_user_with_profile(db, row.get("userId"))
         exam_id = str(row.get("examId"))
         toppers.append({
             "resultId": str(row["_id"]),
             "examId": exam_id,
-            "testName": exams.get(exam_id, (db.exams.find_one({"_id": row.get("examId")}) or {}).get("name", "Untitled Test")),
+            "testName": exams.get(exam_id, "Untitled Test"),
             "userId": row.get("userId"),
             "userName": user.get("name", row.get("userId")) if user else row.get("userId"),
-            "percentage": float(row.get("percentage", 0)),
-            "marks": float(row.get("scoredMarks", 0)),
-            "timeSpentSec": int(row.get("timeSpentSec", 0)),
+            "percentage": stored_float(row.get("percentage")),
+            "marks": stored_float(row.get("scoredMarks")),
+            "timeSpentSec": stored_int(row.get("timeSpentSec")),
         })
 
     return jsonify({"scoreBands": bands, "trend": trend_rows, "toppers": toppers})
@@ -198,23 +201,9 @@ def get_tests_with_results():
     for exam in exams:
         exam_id = exam["_id"]
         
-        # Match both ObjectId and string examId formats
-        results = list(db.results.find({"$or": [{"examId": exam_id}, {"examId": str(exam_id)}]}))
-        
+        results = list(db.results.find({"examId": {"$in": reference_values(exam_id)}}))
         total_attempts = len(results)
-        if total_attempts == 0:
-            tests_data.append({
-                "id": str(exam_id),
-                "name": exam.get("name", "Untitled Test"),
-                "duration": int(exam.get("duration", 0)),
-                "questions": int(exam.get("questionCount", 0)),
-                "totalAttempts": 0,
-                "avgScore": 0,
-                "passRate": 0,
-            })
-            continue
-        
-        total_percentage = sum(float(r.get("percentage", 0)) for r in results)
+        total_percentage = sum(stored_float(r.get("percentage")) for r in results)
         avg_score = total_percentage / total_attempts if total_attempts > 0 else 0
         
         passed_count = sum(1 for r in results if r.get("passed", False))
@@ -222,9 +211,9 @@ def get_tests_with_results():
         
         tests_data.append({
             "id": str(exam_id),
-            "name": exam.get("name", "Untitled Test"),
-            "duration": int(exam.get("duration", 0)),
-            "questions": int(exam.get("questionCount", 0)),
+            "name": exam_name(exam),
+            "duration": stored_int(exam.get("duration")),
+            "questions": stored_int(exam.get("questionCount")),
             "totalAttempts": total_attempts,
             "avgScore": round(avg_score, 2),
             "passRate": round(pass_rate, 2),
@@ -250,7 +239,7 @@ def get_test_user_results(exam_id: str):
     res_exam_match = [{"examId": exam["_id"]}, {"examId": str(exam["_id"])}, {"examId": exam_id}]
     results = list(db.results.find({"$or": res_exam_match}))
     
-    sorted_results = sorted(results, key=lambda r: float(r.get("percentage", 0)), reverse=True)
+    sorted_results = sorted(results, key=lambda r: stored_float(r.get("percentage")), reverse=True)
     percentile_map = {}
     for idx, result in enumerate(sorted_results):
         percentile = round(((len(sorted_results) - idx) / len(sorted_results)) * 100, 1) if sorted_results else 0
@@ -274,12 +263,12 @@ def get_test_user_results(exam_id: str):
             "id": str(result["_id"]),
             "userId": result.get("userId"),
             "userName": user_name,
-            "percentage": float(result.get("percentage", 0)),
-            "scoredMarks": float(result.get("scoredMarks", 0)),
-            "totalMarks": float(result.get("totalMarks", 0)),
+            "percentage": stored_float(result.get("percentage")),
+            "scoredMarks": stored_float(result.get("scoredMarks")),
+            "totalMarks": stored_float(result.get("totalMarks")),
             "passed": bool(result.get("passed", False)),
             "submittedAt": submitted_at,
-            "timeSpentSec": int(result.get("timeSpentSec", 0)),
+            "timeSpentSec": stored_int(result.get("timeSpentSec")),
             "percentile": percentile_map.get(str(result["_id"]), 0),
         })
     
@@ -308,7 +297,7 @@ def get_detailed_result(result_id: str):
         exam_match.append({"examId": ObjectId(exam_id)})
     
     all_results = list(db.results.find({"$or": exam_match}))
-    sorted_results = sorted(all_results, key=lambda r: float(r.get("percentage", 0)), reverse=True)
+    sorted_results = sorted(all_results, key=lambda r: stored_float(r.get("percentage")), reverse=True)
     percentile = 0
     for idx, r in enumerate(sorted_results):
         if str(r["_id"]) == str(result["_id"]):
@@ -331,20 +320,20 @@ def get_detailed_result(result_id: str):
         "attemptId": str(result.get("attemptId", result["_id"])),
         "userId": result.get("userId"),
         "userName": user_name,
-        "examName": exam_doc.get("name", "Untitled Test") if exam_doc else "Untitled Test",
-        "totalMarks": float(result.get("totalMarks", 0)),
-        "scoredMarks": float(result.get("scoredMarks", 0)),
-        "percentage": float(result.get("percentage", 0)),
+        "examName": exam_name(exam_doc or {}),
+        "totalMarks": stored_float(result.get("totalMarks")),
+        "scoredMarks": stored_float(result.get("scoredMarks")),
+        "percentage": stored_float(result.get("percentage")),
         "passed": bool(result.get("passed", False)),
         "percentile": percentile,
         "submittedAt": submitted_at,
-        "timeSpentSec": int(result.get("timeSpentSec", 0)),
+        "timeSpentSec": stored_int(result.get("timeSpentSec")),
         "sectionWise": result.get("sectionWise", {}),
         "questionReview": _question_time_benchmarks(
             db,
             exam_id,
             result.get("questionReview", []),
-            total_time_spent=int(result.get("timeSpentSec", 0)),
+            total_time_spent=stored_int(result.get("timeSpentSec")),
             stored_q_times=result.get("questionTimes", {})
         ),
     }

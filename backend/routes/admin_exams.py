@@ -378,8 +378,8 @@ def get_exam(exam_id: str):
             "options": q.get("options", []),
             "correctAnswer": q.get("correctAnswer"),
             "section": q.get("section"),
-            "marks": int(q.get("marks", 0)),
-            "negativeMarks": float(q.get("negativeMarks", 0) or 0),
+            "marks": stored_int(q.get("marks")),
+            "negativeMarks": stored_float(q.get("negativeMarks")),
             "chartData": q.get("chartData"),
             "tableData": q.get("tableData"),
             "visual_asset": q.get("visual_asset") or q.get("imageReference") or "",
@@ -405,7 +405,7 @@ def get_exam(exam_id: str):
             "sections": exam.get("sections") or [],
             "status": exam.get("status", "draft"),
             "negativeMarkingScheme": exam.get("negativeMarkingScheme", "quarter"),
-            "negativeMarks": float(exam.get("negativeMarks", 0.25) or 0),
+            "negativeMarks": stored_float(exam.get("negativeMarks", 0.25)),
             "questions": out_questions,
             "createdAt": exam.get("createdAt"),
             "updatedAt": exam.get("updatedAt"),
@@ -430,6 +430,9 @@ def update_exam(exam_id: str):
     ok, msg = require_fields(payload, ["testName", "duration", "sections", "questions"])
     if not ok:
         return jsonify({"error": msg}), 400
+    questions = payload["questions"]
+    if not isinstance(questions, list) or not questions or any(not isinstance(q, dict) for q in questions):
+        return jsonify({"error": "Provide a non-empty list of questions"}), 400
 
     db = get_db()
     try:
@@ -481,7 +484,9 @@ def update_exam(exam_id: str):
 
     now = datetime.utcnow()
     try:
-        available_from = _parse_validity_date(payload.get("availableFrom")) or exam.get("availableFrom") or exam.get("createdAt") or now
+        available_from = (_parse_validity_date(payload.get("availableFrom"))
+                          or stored_datetime(exam.get("availableFrom"))
+                          or stored_datetime(exam.get("createdAt")) or now)
         valid_until = _parse_validity_date(payload.get("validUntil"), end_of_day=True)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
@@ -505,7 +510,7 @@ def update_exam(exam_id: str):
         "negativeMarkingScheme": str(payload.get("negativeMarkingScheme") or exam.get("negativeMarkingScheme") or "quarter").strip(),
         "negativeMarks": float(payload.get("negativeMarks", exam.get("negativeMarks", 0.25)) or 0),
         "targetBatch": str(payload.get("targetBatch") or payload.get("courseStream") or exam.get("targetBatch") or "All Batches").strip(),
-        "questionCount": len(payload.get("questions") or []),
+        "questionCount": len(questions),
         "updatedAt": now,
         "availableFrom": available_from,
         "validUntil": valid_until,
@@ -516,11 +521,12 @@ def update_exam(exam_id: str):
         "stage": stage_name,
     }
 
-    db.exams.update_one({"_id": oid}, {"$set": update})
-
-    db.questions.delete_many({"examId": {"$in": reference_values(oid)}})
     q_docs = []
-    for q in payload.get("questions") or []:
+    for q in questions:
+        marks = stored_int(q.get("marks", 0), None)
+        negative_marks = stored_float(q.get("negativeMarks") or 0, None)
+        if marks is None or negative_marks is None:
+            return jsonify({"error": f"Question {len(q_docs) + 1} has invalid marks"}), 400
         q_docs.append({
             "examId": oid,
             "qid": str(q.get("id") or ""),
@@ -536,8 +542,8 @@ def update_exam(exam_id: str):
             "options": q.get("options", []),
             "correctAnswer": q.get("correctAnswer"),
             "section": q.get("section"),
-            "marks": int(q.get("marks", 0)),
-            "negativeMarks": float(q.get("negativeMarks", 0) or 0),
+            "marks": marks,
+            "negativeMarks": negative_marks,
             "chartData": q.get("chartData"),
             "tableData": q.get("tableData"),
             "visual_asset": q.get("visual_asset") or q.get("imageReference") or "",
@@ -555,8 +561,9 @@ def update_exam(exam_id: str):
             "createdAt": now,
         })
 
-    if len(q_docs) > 0:
-        db.questions.insert_many(q_docs)
+    db.exams.update_one({"_id": oid}, {"$set": update})
+    db.questions.delete_many({"examId": {"$in": reference_values(oid)}})
+    db.questions.insert_many(q_docs)
 
     return jsonify({"message": "Updated"})
 

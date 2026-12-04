@@ -19,7 +19,7 @@ from routes.admin_courses import _ensure_default_course_materials
 from utils.validators import require_fields
 from services.scoring import compute_result
 from services.submission import answer_records
-from utils.assessment_records import exam_name, reference_values, stored_datetime, stored_float, stored_int
+from utils.assessment_records import exam_name, reference_values, review_records, stored_datetime, stored_float, stored_int
 from utils.security import audit_log
 answerer_bp = Blueprint("answerer", __name__)
 
@@ -1327,7 +1327,7 @@ def get_result(attempt_id: str):
 
     out = {**res}
     # Fill older reports with question text/options so every attempt renders like an exam paper.
-    review = out.get("questionReview") or []
+    review = review_records(out.get("questionReview"))
     if review and out.get("examId"):
         question_docs = list(db.questions.find({"examId": {"$in": reference_values(out["examId"])}}))
         question_map = {}
@@ -1345,21 +1345,25 @@ def get_result(attempt_id: str):
                 item.setdefault("options", question.get("options", []))
                 item.setdefault("correctAnswer", question.get("correctAnswer"))
                 item.setdefault("section", question.get("section"))
-        cohort = list(db.results.find({"examId": out["examId"]}, {"questionReview": 1, "percentage": 1, "userId": 1}))
-        topper = max(cohort, key=lambda row: float(row.get("percentage", 0)), default=None)
-        topper_times = {str(item.get("questionId")): int(item.get("timeSpentSec", 0) or 0) for item in (topper or {}).get("questionReview", [])}
+        cohort = db.results.find({"examId": {"$in": reference_values(out["examId"])}},
+                                 {"questionReview": 1, "percentage": 1, "userId": 1})
         cohort_times = {}
+        topper = None
         for result in cohort:
-            for result_item in result.get("questionReview", []):
-                seconds = int(result_item.get("timeSpentSec", 0) or 0)
+            if topper is None or stored_float(result.get("percentage")) > stored_float(topper.get("percentage")):
+                topper = result
+            for result_item in review_records(result.get("questionReview")):
+                seconds = stored_int(result_item.get("timeSpentSec"))
                 if seconds > 0:
                     cohort_times.setdefault(str(result_item.get("questionId")), []).append(seconds)
+        topper_times = {str(item.get("questionId")): stored_int(item.get("timeSpentSec"))
+                        for item in review_records((topper or {}).get("questionReview"))}
         for item in review:
             qid = str(item.get("questionId")); values = cohort_times.get(qid, [])
             item["avgTimeSec"] = round(sum(values) / len(values)) if values else 0
             item["topperTimeSec"] = topper_times.get(qid, 0)
             item["topperUserId"] = (topper or {}).get("userId", "")
-        out["questionReview"] = review
+    out["questionReview"] = review
     out["id"] = str(out.pop("_id"))
     out["attemptId"] = str(out.get("attemptId"))
     out["examId"] = str(out.get("examId"))
