@@ -11,10 +11,11 @@ from pathlib import Path
 import uuid
 
 from bson import ObjectId
-from flask import Blueprint, jsonify, request, send_file
+from flask import Blueprint, g, jsonify, request, send_file
 from werkzeug.utils import secure_filename
 
 from config.db import get_db
+from utils.assessment_records import reference_values, stored_int
 from utils.json import to_jsonable
 from utils.tenant import get_request_tenant_id, DEFAULT_TENANT_ID
 from services.scoring import compute_result
@@ -33,10 +34,41 @@ ALLOWED_SUBMISSION_EXTENSIONS = {"pdf", "doc", "docx", "jpg", "jpeg", "png", "we
 
 def _get_user(db, user_id: str):
     uid = str(user_id).strip()
+    actor = g.get("current_user")
+    if actor and actor.get("role") == "answerer":
+        return actor if uid in (actor.get("userId"), actor.get("naxUnid")) else None
     return db.users.find_one({
         "$or": [{"userId": uid}, {"naxUnid": uid}],
         "role": "answerer"
     })
+
+
+def _user_aliases(user_id, user_doc):
+    user_doc = user_doc or {}
+    return list(dict.fromkeys(uid for uid in (user_id, user_doc.get("userId"), user_doc.get("naxUnid")) if uid))
+
+
+def _series_assignment(db, series_id, user_ids):
+    return db.series_assignments.find_one({
+        "seriesId": {"$in": reference_values(series_id)}, "userId": {"$in": user_ids},
+    })
+
+
+def _paper_visible(paper, user_ids, full_series_access):
+    assigned = paper.get("assignedUserIds")
+    if isinstance(assigned, str):
+        return assigned in user_ids
+    if assigned:
+        return isinstance(assigned, list) and any(uid in assigned for uid in user_ids)
+    return full_series_access
+
+
+def _papers_for_student(db, series_id, user_ids, full_series_access):
+    query = {"seriesId": {"$in": reference_values(series_id)}}
+    if not full_series_access:
+        query["assignedUserIds"] = {"$in": user_ids}
+    return [paper for paper in db.series_papers.find(query).sort("paperNumber", 1)
+            if _paper_visible(paper, user_ids, full_series_access)]
 
 
 def _get_user_courses(db, user_id: str):
@@ -62,7 +94,7 @@ def _series_accessible(series, user_assigned_ids: set, user_course_types: list, 
         nax = str(user_doc.get("naxUnid", "")).strip()
         user_ids = [u for u in [uid, nax] if u]
         batch = str(user_doc.get("batch", "")).strip()
-        batches = [str(b).strip() for b in user_doc.get("batches", []) if str(b).strip()]
+        batches = [str(b).strip() for b in (user_doc.get("batches") or []) if str(b).strip()]
         if batch and batch not in batches:
             batches.append(batch)
 
@@ -77,17 +109,25 @@ def _series_accessible(series, user_assigned_ids: set, user_course_types: list, 
     return False
 
 
+def _can_open_paper(db, series, paper, user_id):
+    user_doc = _get_user(db, user_id)
+    ids = _user_aliases(user_id, user_doc)
+    series_id = series["_id"]
+    assigned = _series_assignment(db, series_id, ids)
+    full_access = _series_accessible(series, {str(series_id)} if assigned else set(), [], user_doc)
+    return _paper_visible(paper, ids, full_access)
+
+
 def _attempt_status_for_paper(db, user_id: str, paper_id):
     """Return the latest attempt record for a user+paper combo."""
     return db.series_attempts.find_one(
-        {"userId": user_id, "paperId": paper_id},
+        {"userId": user_id, "paperId": {"$in": reference_values(paper_id)}},
         sort=[("submittedAt", -1)]
     )
 
 
-def _serialize_series_card(series, papers, user_id, db):
+def _serialize_series_card(series, papers, user_id, db, *, assignment=None, full_series_access=True):
     """Serialize series as a student-facing card with per-paper attempt status and optional subject tracking."""
-    assignment = db.series_assignments.find_one({"seriesId": series["_id"], "userId": user_id}) if user_id else None
     selected_optional = assignment.get("optionalSubject", "") if assignment else ""
 
     # Collect all available optional subjects across papers in this series
@@ -99,11 +139,6 @@ def _serialize_series_card(series, papers, user_id, db):
 
     paper_list = []
     for p in papers:
-        # Check paper-specific assignment (if assignedUserIds is populated, only assigned users see this paper)
-        assigned_uids = p.get("assignedUserIds", [])
-        if assigned_uids and user_id not in assigned_uids:
-            continue
-
         is_opt = bool(p.get("isOptional", False))
         opt_subject = p.get("optionalSubject", "")
 
@@ -113,9 +148,9 @@ def _serialize_series_card(series, papers, user_id, db):
             "paperNumber": p.get("paperNumber", 1),
             "paperName": p.get("paperName", ""),
             "paperType": p.get("paperType", "mcq"),
-            "duration": p.get("duration", 60),
-            "totalMarks": p.get("totalMarks", 100),
-            "questionCount": p.get("questionCount", 0),
+            "duration": stored_int(p.get("duration"), 60),
+            "totalMarks": stored_int(p.get("totalMarks"), 100),
+            "questionCount": stored_int(p.get("questionCount")),
             "isOptional": is_opt,
             "optionalSubject": opt_subject,
             "subjectCategory": p.get("subjectCategory", "General Studies"),
@@ -137,11 +172,11 @@ def _serialize_series_card(series, papers, user_id, db):
     ] if selected_optional else paper_list
 
     attempted_papers = sum(1 for pp in active_papers if pp["attemptStatus"] not in ("not_started", ""))
-    total_active_marks = sum(int(pp["totalMarks"]) for pp in active_papers) if active_papers else int(series.get("totalMarks", 0))
+    total_active_marks = sum(pp["totalMarks"] for pp in active_papers) if active_papers else stored_int(series.get("totalMarks"))
 
     return {
         "id": str(series["_id"]),
-        "name": series.get("name", ""),
+        "name": str(series.get("name") or "Test Series"),
         "description": series.get("description", ""),
         "examType": series.get("examType", "other"),
         "status": series.get("status", "draft"),
@@ -154,7 +189,7 @@ def _serialize_series_card(series, papers, user_id, db):
         "availableOptionalSubjects": available_optionals,
         "selectedOptionalSubject": selected_optional,
         "hasOptionalPapers": len(available_optionals) > 0,
-        "requiresOptionalSelection": len(available_optionals) > 0 and not selected_optional,
+        "requiresOptionalSelection": full_series_access and bool(available_optionals) and not selected_optional,
         "papers": paper_list,
     }
 
@@ -199,21 +234,20 @@ def list_accessible_series():
     # Get user's course enrollments
     _, user_course_types = _get_user_courses(db, user_id)
 
-    user_doc = db.users.find_one({"$or": [{"userId": user_id}, {"naxUnid": user_id}]})
-    user_ids = [user_id]
-    if user_doc:
-        if user_doc.get("userId"):
-            user_ids.append(str(user_doc.get("userId")).strip())
-        if user_doc.get("naxUnid"):
-            user_ids.append(str(user_doc.get("naxUnid")).strip())
+    user_doc = _get_user(db, user_id)
+    user_ids = _user_aliases(user_id, user_doc)
 
     # Get series directly assigned to this student
-    assigned = list(db.series_assignments.find({"userId": {"$in": user_ids}}, {"seriesId": 1}))
-    assigned_series_ids = {str(a["seriesId"]) for a in assigned if a.get("seriesId")}
+    assigned = {
+        str(row["seriesId"]): row for row in db.series_assignments.find({"userId": {"$in": user_ids}})
+        if row.get("seriesId")
+    }
+    paper_series_ids = {str(series_id) for series_id in
+                        db.series_papers.distinct("seriesId", {"assignedUserIds": {"$in": user_ids}})}
 
     # Fetch all active series for tenant
     tenant_id = get_request_tenant_id(user_doc)
-    query = {"status": "active"}
+    query = {"status": {"$regex": "^active$", "$options": "i"}}
     if tenant_id and tenant_id != "all":
         query["$or"] = [
             {"tenantId": tenant_id},
@@ -227,9 +261,14 @@ def list_accessible_series():
 
     accessible = []
     for s in all_series:
-        if _series_accessible(s, assigned_series_ids, user_course_types, user_doc):
-            papers = list(db.series_papers.find({"seriesId": s["_id"]}).sort("paperNumber", 1))
-            accessible.append(_serialize_series_card(s, papers, user_id, db))
+        series_key = str(s["_id"])
+        full_access = _series_accessible(s, assigned, user_course_types, user_doc)
+        if full_access or series_key in paper_series_ids:
+            papers = _papers_for_student(db, s["_id"], user_ids, full_access)
+            if full_access or papers:
+                accessible.append(_serialize_series_card(
+                    s, papers, user_id, db, assignment=assigned.get(series_key), full_series_access=full_access,
+                ))
 
     return jsonify({"series": to_jsonable(accessible)})
 
@@ -251,23 +290,20 @@ def get_series_detail(series_id):
     if not series:
         return jsonify({"error": "Series not found"}), 404
 
-    user_doc = db.users.find_one({"$or": [{"userId": user_id}, {"naxUnid": user_id}]})
-    user_ids = [user_id]
-    if user_doc:
-        if user_doc.get("userId"):
-            user_ids.append(str(user_doc.get("userId")).strip())
-        if user_doc.get("naxUnid"):
-            user_ids.append(str(user_doc.get("naxUnid")).strip())
+    user_doc = _get_user(db, user_id)
+    user_ids = _user_aliases(user_id, user_doc)
 
     # Access check
     _, user_course_types = _get_user_courses(db, user_id)
-    assigned = db.series_assignments.find_one({"seriesId": oid, "userId": {"$in": user_ids}})
-    assigned_ids = {series_id} if assigned else set()
-    if not _series_accessible(series, assigned_ids, user_course_types, user_doc):
+    assigned = _series_assignment(db, oid, user_ids)
+    full_access = _series_accessible(series, {str(oid)} if assigned else set(), user_course_types, user_doc)
+    papers = _papers_for_student(db, oid, user_ids, full_access)
+    if not full_access and not papers:
         return jsonify({"error": "You do not have access to this series"}), 403
 
-    papers = list(db.series_papers.find({"seriesId": oid}).sort("paperNumber", 1))
-    return jsonify({"series": to_jsonable(_serialize_series_card(series, papers, user_id, db))})
+    return jsonify({"series": to_jsonable(_serialize_series_card(
+        series, papers, user_id, db, assignment=assigned, full_series_access=full_access,
+    ))})
 
 
 @student_series_bp.route("/<series_id>/select-optional", methods=["POST"])
@@ -292,9 +328,15 @@ def select_optional_subject(series_id):
     if not series:
         return jsonify({"error": "Series not found"}), 404
 
+    user_doc = _get_user(db, user_id)
+    user_ids = _user_aliases(user_id, user_doc)
+    assignment = _series_assignment(db, series_oid, user_ids)
+    if not _series_accessible(series, {str(series_oid)} if assignment else set(), [], user_doc):
+        return jsonify({"error": "You do not have access to select a subject for this series"}), 403
+
     now = datetime.utcnow().isoformat()
     db.series_assignments.update_one(
-        {"seriesId": series_oid, "userId": user_id},
+        {"_id": assignment["_id"]} if assignment else {"seriesId": series_oid, "userId": user_id},
         {
             "$set": {
                 "seriesId": series_oid,
@@ -306,10 +348,12 @@ def select_optional_subject(series_id):
         upsert=True
     )
 
-    papers = list(db.series_papers.find({"seriesId": series_oid}).sort("paperNumber", 1))
+    papers = _papers_for_student(db, series_oid, user_ids, True)
     return jsonify({
         "message": f"Optional subject set to '{optional_subject}' successfully",
-        "series": to_jsonable(_serialize_series_card(series, papers, user_id, db))
+        "series": to_jsonable(_serialize_series_card(
+            series, papers, user_id, db, assignment={"optionalSubject": optional_subject},
+        )),
     })
 
 
@@ -331,9 +375,12 @@ def start_mcq_paper(series_id, paper_id):
     except Exception:
         return jsonify({"error": "Invalid ID"}), 400
 
-    paper = db.series_papers.find_one({"_id": paper_oid, "seriesId": series_oid})
-    if not paper:
+    series = db.test_series.find_one({"_id": series_oid})
+    paper = db.series_papers.find_one({"_id": paper_oid, "seriesId": {"$in": reference_values(series_oid)}})
+    if not series or not paper:
         return jsonify({"error": "Paper not found"}), 404
+    if not _can_open_paper(db, series, paper, user_id):
+        return jsonify({"error": "This paper is not assigned to you"}), 403
     if paper.get("paperType") != "mcq":
         return jsonify({"error": "This paper is not an MCQ paper"}), 400
 
@@ -342,7 +389,6 @@ def start_mcq_paper(series_id, paper_id):
     if existing and existing.get("status") == "submitted":
         return jsonify({"error": "You have already submitted this paper"}), 400
 
-    series = db.test_series.find_one({"_id": series_oid})
     series_tenant_id = (series.get("tenantId") if series else None) or paper.get("tenantId") or DEFAULT_TENANT_ID
 
     now = datetime.utcnow()
@@ -399,11 +445,14 @@ def submit_mcq_paper(series_id, paper_id):
     except Exception:
         return jsonify({"error": "Invalid ID"}), 400
 
-    paper = db.series_papers.find_one({"_id": paper_oid, "seriesId": series_oid})
+    series_ids = {"$in": reference_values(series_oid)}
+    paper = db.series_papers.find_one({"_id": paper_oid, "seriesId": series_ids})
     if not paper:
         return jsonify({"error": "Paper not found"}), 404
 
-    attempt = db.series_attempts.find_one({"seriesId": series_oid, "paperId": paper_oid, "userId": user_id})
+    attempt = db.series_attempts.find_one({
+        "seriesId": series_ids, "paperId": {"$in": reference_values(paper_oid)}, "userId": user_id,
+    })
     if not attempt:
         return jsonify({"error": "Start an authorized attempt before submitting"}), 409
     from routes.answerer import submit_attempt
@@ -429,9 +478,13 @@ def upload_descriptive(series_id, paper_id):
     except Exception:
         return jsonify({"error": "Invalid ID"}), 400
 
-    paper = db.series_papers.find_one({"_id": paper_oid, "seriesId": series_oid})
-    if not paper:
+    series_ids = {"$in": reference_values(series_oid)}
+    series = db.test_series.find_one({"_id": series_oid})
+    paper = db.series_papers.find_one({"_id": paper_oid, "seriesId": series_ids})
+    if not series or not paper:
         return jsonify({"error": "Paper not found"}), 404
+    if not _can_open_paper(db, series, paper, user_id):
+        return jsonify({"error": "This paper is not assigned to you"}), 403
 
     paper_type = paper.get("paperType", "")
     if paper_type not in ("descriptive", "essay"):
@@ -439,7 +492,7 @@ def upload_descriptive(series_id, paper_id):
 
     # Check if already submitted (cannot re-submit)
     existing = db.series_attempts.find_one(
-        {"seriesId": series_oid, "paperId": paper_oid, "userId": user_id}
+        {"seriesId": series_ids, "paperId": {"$in": reference_values(paper_oid)}, "userId": user_id}
     )
     if existing and existing.get("status") in ("submitted", "evaluated", "published", "pending"):
         return jsonify({"error": "You have already submitted this paper. Contact admin to allow re-submission."}), 400

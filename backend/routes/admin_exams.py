@@ -6,6 +6,7 @@ from config.db import get_db
 from utils.json import to_jsonable
 from utils.validators import require_fields
 from services.document_parser import parse_document_file, validate_parsed_test_data
+from utils.assessment_records import exam_name, reference_values, stored_datetime, stored_float, stored_int
 from utils.tenant import (
     get_request_tenant_id,
     build_tenant_filter,
@@ -60,22 +61,24 @@ def list_exams():
     now = datetime.utcnow()
     for e in exams:
         exam_key = str(e["_id"])
-        exam_key = str(e["_id"])
         summary = assignment_summary.get(exam_key, {"userIds": set(), "colleges": set()})
-        available_from = e.get("availableFrom") or e.get("createdAt")
-        valid_until = e.get("validUntil")
-        stored_status = e.get("status", "draft")
+        created_at = stored_datetime(e.get("createdAt"))
+        available_from = stored_datetime(e.get("availableFrom")) or created_at
+        valid_until = stored_datetime(e.get("validUntil"))
+        stored_status = str(e.get("status") or "draft").strip().lower()
+        if stored_status in {"published", "ongoing"}:
+            stored_status = "active"
         effective_status = "expired" if valid_until and valid_until < now else "upcoming" if available_from and available_from > now else stored_status
         out.append({
             "id": exam_key,
-            "name": e.get("name"),
-            "duration": int(e.get("duration", 0)),
-            "questions": int(e.get("questionCount", 0)),
-            "sections": e.get("sections", []),
-            "passingPercentage": int(e.get("passingPercentage", 40)),
+            "name": exam_name(e),
+            "duration": stored_int(e.get("duration")),
+            "questions": stored_int(e.get("questionCount")),
+            "sections": e.get("sections") or [],
+            "passingPercentage": stored_int(e.get("passingPercentage"), 40),
             "targetBatch": e.get("targetBatch") or e.get("courseStream") or "All Batches",
-            "createdAt": e.get("createdAt").isoformat() if e.get("createdAt") else None,
-            "updatedAt": e.get("updatedAt").isoformat() if e.get("updatedAt") else None,
+            "createdAt": created_at.isoformat() if created_at else None,
+            "updatedAt": stored_datetime(e.get("updatedAt")),
             "status": effective_status,
             "availableFrom": available_from,
             "validUntil": valid_until,
@@ -234,8 +237,8 @@ def create_exam():
             "section": q.get("section"),
             "sequence": q.get("sequence") or q.get("source_order") or 1,
             "source_order": q.get("source_order") or q.get("sequence") or 1,
-            "marks": int(q.get("marks", 0)),
-            "negativeMarks": float(q.get("negativeMarks", 0) or 0),
+            "marks": stored_int(q.get("marks")),
+            "negativeMarks": stored_float(q.get("negativeMarks")),
             "chartData": q.get("chartData"),
             "tableData": q.get("tableData"),
             "visual_asset": q.get("visual_asset") or q.get("imageReference") or "",
@@ -356,7 +359,7 @@ def get_exam(exam_id: str):
     if not exam:
         return jsonify({"error": "Exam not found"}), 404
 
-    qs = list(db.questions.find({"examId": oid}))
+    qs = list(db.questions.find({"examId": {"$in": reference_values(oid)}}))
 
     out_questions = []
     for q in qs:
@@ -396,10 +399,10 @@ def get_exam(exam_id: str):
     return jsonify({
         "test": to_jsonable({
             "id": str(exam["_id"]),
-            "testName": exam.get("name"),
-            "duration": int(exam.get("duration", 0)),
-            "passingPercentage": int(exam.get("passingPercentage", 40)),
-            "sections": exam.get("sections", []),
+            "testName": exam_name(exam),
+            "duration": stored_int(exam.get("duration")),
+            "passingPercentage": stored_int(exam.get("passingPercentage"), 40),
+            "sections": exam.get("sections") or [],
             "status": exam.get("status", "draft"),
             "negativeMarkingScheme": exam.get("negativeMarkingScheme", "quarter"),
             "negativeMarks": float(exam.get("negativeMarks", 0.25) or 0),
@@ -515,7 +518,7 @@ def update_exam(exam_id: str):
 
     db.exams.update_one({"_id": oid}, {"$set": update})
 
-    db.questions.delete_many({"examId": oid})
+    db.questions.delete_many({"examId": {"$in": reference_values(oid)}})
     q_docs = []
     for q in payload.get("questions") or []:
         q_docs.append({
@@ -572,8 +575,8 @@ def delete_exam(exam_id: str):
         return jsonify({"error": "Exam not found"}), 404
 
     db.exams.delete_one({"_id": oid})
-    db.questions.delete_many({"examId": oid})
-    db.exam_assignments.delete_many({"examId": oid})
+    db.questions.delete_many({"examId": {"$in": reference_values(oid)}})
+    db.exam_assignments.delete_many({"examId": {"$in": reference_values(oid)}})
     db.attempts.delete_many({"examId": oid})
     db.results.delete_many({"examId": oid})
     return jsonify({"message": "Deleted"})

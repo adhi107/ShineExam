@@ -15,6 +15,7 @@ from flask import Blueprint, jsonify, request, send_file
 from werkzeug.utils import secure_filename
 
 from config.db import get_db
+from utils.assessment_records import reference_values, stored_int
 from utils.json import to_jsonable
 from utils.validators import require_fields
 from utils.tenant import get_request_tenant_id, build_tenant_filter, DEFAULT_TENANT_ID
@@ -133,10 +134,10 @@ def _serialize_paper(paper):
         "paperNumber": paper.get("paperNumber", 1),
         "paperName": paper.get("paperName", ""),
         "paperType": paper.get("paperType", "mcq"),  # mcq | descriptive | essay
-        "duration": int(paper.get("duration", 60)),
-        "totalMarks": int(paper.get("totalMarks", 100)),
-        "passingMarks": int(paper.get("passingMarks", 33)),
-        "questionCount": int(paper.get("questionCount", 0)),
+        "duration": stored_int(paper.get("duration"), 60),
+        "totalMarks": stored_int(paper.get("totalMarks"), 100),
+        "passingMarks": stored_int(paper.get("passingMarks"), 33),
+        "questionCount": stored_int(paper.get("questionCount")),
         "negativeMarkingScheme": paper.get("negativeMarkingScheme", "none"),
         # Optional subject and exam classification
         "isOptional": bool(paper.get("isOptional", False)),
@@ -227,7 +228,7 @@ def list_series():
     series_list = list(db.test_series.find(filter_q).sort("createdAt", -1))
     result = []
     for s in series_list:
-        paper_count = db.series_papers.count_documents({"seriesId": s["_id"]})
+        paper_count = db.series_papers.count_documents({"seriesId": {"$in": reference_values(s["_id"])}})
         result.append(_serialize_series(s, paper_count))
     return jsonify({"series": to_jsonable(result)})
 
@@ -278,7 +279,7 @@ def get_series(series_id):
     if not s:
         return jsonify({"error": "Series not found"}), 404
 
-    papers = list(db.series_papers.find({"seriesId": oid}).sort("paperNumber", 1))
+    papers = list(db.series_papers.find({"seriesId": {"$in": reference_values(oid)}}).sort("paperNumber", 1))
     serialized = _serialize_series(s, len(papers))
     serialized["papers"] = to_jsonable([_serialize_paper(p) for p in papers])
     return jsonify({"series": to_jsonable(serialized)})
@@ -343,7 +344,7 @@ def list_papers(series_id):
     except Exception:
         return jsonify({"error": "Invalid series ID"}), 400
 
-    papers = list(db.series_papers.find({"seriesId": oid}).sort("paperNumber", 1))
+    papers = list(db.series_papers.find({"seriesId": {"$in": reference_values(oid)}}).sort("paperNumber", 1))
     return jsonify({"papers": to_jsonable([_serialize_paper(p) for p in papers])})
 
 
@@ -428,7 +429,7 @@ def get_paper(series_id, paper_id):
     except Exception:
         return jsonify({"error": "Invalid ID"}), 400
 
-    paper = db.series_papers.find_one({"_id": paper_oid, "seriesId": series_oid})
+    paper = db.series_papers.find_one({"_id": paper_oid, "seriesId": {"$in": reference_values(series_oid)}})
     if not paper:
         return jsonify({"error": "Paper not found"}), 404
     return jsonify({"paper": to_jsonable(_serialize_paper(paper))})
@@ -575,7 +576,10 @@ def assign_paper_students(series_id, paper_id):
 
     data = request.get_json(silent=True) or {}
     user_ids = data.get("userIds", [])
-    db.series_papers.update_one({"_id": p_oid, "seriesId": s_oid}, {"$set": {"assignedUserIds": user_ids, "updatedAt": datetime.utcnow()}})
+    db.series_papers.update_one(
+        {"_id": p_oid, "seriesId": {"$in": reference_values(s_oid)}},
+        {"$set": {"assignedUserIds": user_ids, "updatedAt": datetime.utcnow()}},
+    )
     return jsonify({"success": True, "assignedCount": len(user_ids)})
 
 
@@ -589,7 +593,7 @@ def get_paper_assigned_students(series_id, paper_id):
     except Exception:
         return jsonify({"error": "Invalid ID"}), 400
 
-    paper = db.series_papers.find_one({"_id": p_oid, "seriesId": s_oid})
+    paper = db.series_papers.find_one({"_id": p_oid, "seriesId": {"$in": reference_values(s_oid)}})
     if not paper:
         return jsonify({"error": "Paper not found"}), 404
 

@@ -1,4 +1,4 @@
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
 from utils.tenant import DEFAULT_TENANT_ID
 from datetime import datetime, timedelta
 from bson import ObjectId
@@ -18,34 +18,16 @@ from utils.json import to_jsonable
 from routes.admin_courses import _ensure_default_course_materials
 from utils.validators import require_fields
 from services.scoring import compute_result
+from services.submission import answer_records
+from utils.assessment_records import exam_name, reference_values, stored_datetime, stored_float, stored_int
 from utils.security import audit_log
 answerer_bp = Blueprint("answerer", __name__)
 
 
-def _parse_dt(val):
-    if not val:
-        return None
-    if isinstance(val, datetime):
-        return val
-    if isinstance(val, str):
-        val = val.strip().replace("Z", "+00:00")
-        try:
-            return datetime.fromisoformat(val).replace(tzinfo=None)
-        except Exception:
-            try:
-                return datetime.strptime(val[:19], "%Y-%m-%dT%H:%M:%S")
-            except Exception:
-                try:
-                    return datetime.strptime(val[:10], "%Y-%m-%d")
-                except Exception:
-                    return None
-    return None
-
-
 def _exam_availability(exam, now=None):
     now = now or datetime.utcnow()
-    start = _parse_dt(exam.get("availableFrom")) or _parse_dt(exam.get("createdAt"))
-    end = _parse_dt(exam.get("validUntil"))
+    start = stored_datetime(exam.get("availableFrom")) or stored_datetime(exam.get("createdAt"))
+    end = stored_datetime(exam.get("validUntil"))
 
     status = str(exam.get("status", "published")).lower()
     if status in ("draft", "archived", "inactive"):
@@ -59,17 +41,40 @@ def _exam_availability(exam, now=None):
     return "active"
 
 
+def _attempt_last_activity(attempt):
+    for field in ("updatedAt", "createdAt", "startedAt"):
+        activity = stored_datetime(attempt.get(field))
+        if activity is not None:
+            return activity
+    return datetime.min
+
+
+def _saved_answers(attempt):
+    answers = attempt.get("answers")
+    if isinstance(answers, dict):
+        return answer_records(answers)
+    return [answer for answer in answers if isinstance(answer, dict)] if isinstance(answers, list) else []
+
+
+def _candidate_record(db, user_id):
+    actor = g.get("current_user")
+    if actor and actor.get("role") == "answerer":
+        return actor if user_id in (actor.get("userId"), actor.get("naxUnid")) else None
+    return db.users.find_one({"$or": [{"userId": user_id}, {"naxUnid": user_id}], "role": "answerer"})
+
+
+def _candidate_ids(user_id, user):
+    user = user or {}
+    return list(dict.fromkeys(uid for uid in (user_id, user.get("userId"), user.get("naxUnid")) if uid))
+
+
 def _is_exam_assigned_to_user(db, exam_oid, exam, user_id):
     if not user_id:
         return False
-    user_doc = db.users.find_one({"$or": [{"userId": user_id}, {"naxUnid": user_id}]})
-    user_ids = [user_id]
+    user_doc = _candidate_record(db, user_id)
+    user_ids = _candidate_ids(user_id, user_doc)
     user_batches = []
     if user_doc:
-        if user_doc.get("userId"):
-            user_ids.append(str(user_doc.get("userId")).strip())
-        if user_doc.get("naxUnid"):
-            user_ids.append(str(user_doc.get("naxUnid")).strip())
         b = str(user_doc.get("batch") or "").strip()
         if b:
             user_batches.append(b)
@@ -79,33 +84,38 @@ def _is_exam_assigned_to_user(db, exam_oid, exam, user_id):
                 user_batches.append(b_str)
 
     # 1. Direct assignment row in exam_assignments
-    if db.exam_assignments.find_one({"examId": exam_oid, "userId": {"$in": user_ids}}):
+    user_exam = {"examId": {"$in": reference_values(exam_oid)}, "userId": {"$in": user_ids}}
+    if db.exam_assignments.find_one(user_exam):
         return True
 
     # 2. Direct student list or batch list in exam document
-    assigned_students = exam.get("assignedStudentIds") or exam.get("assignedUsers") or []
-    if isinstance(assigned_students, list) and any(uid in assigned_students for uid in user_ids):
-        return True
+    for field in ("assignedStudentIds", "assignedUsers"):
+        assigned_students = exam.get(field)
+        if isinstance(assigned_students, str) and assigned_students in user_ids:
+            return True
+        if isinstance(assigned_students, list) and any(uid in assigned_students for uid in user_ids):
+            return True
 
     assigned_batches = exam.get("assignedBatches") or []
     if isinstance(assigned_batches, list) and any(b in assigned_batches for b in user_batches):
         return True
 
     # 3. Retain access if student has already started or submitted an attempt for this test
-    if db.attempts.find_one({"examId": exam_oid, "userId": {"$in": user_ids}}):
+    if db.attempts.find_one(user_exam):
         return True
-    if db.results.find_one({"examId": {"$in": [exam_oid, str(exam_oid)]}, "userId": {"$in": user_ids}}):
+    if db.results.find_one(user_exam):
         return True
 
     return False
 
 
 def _candidate_access_error(db, user_id):
-    user = db.users.find_one({"userId": user_id, "role": "answerer"})
+    user = _candidate_record(db, user_id)
     if not user:
         return "Candidate account not found"
     now = datetime.utcnow()
-    if user.get("validUntil") and user["validUntil"] < now:
+    valid_until = stored_datetime(user.get("validUntil"))
+    if valid_until and valid_until < now:
         db.users.update_one({"_id": user["_id"]}, {"$set": {"isActive": False, "statusReason": "validity_expired", "statusUpdatedAt": now}})
         return "Your account validity has expired"
     if not user.get("isActive", True):
@@ -472,15 +482,8 @@ def list_assigned_tests():
     db = get_db()
     from utils.tenant import get_request_tenant_id, build_tenant_filter
 
-    user_doc = db.users.find_one({"$or": [{"userId": userId}, {"naxUnid": userId}]})
-    user_ids = [userId]
-    if user_doc:
-        if user_doc.get("userId"):
-            user_ids.append(str(user_doc.get("userId")).strip())
-        if user_doc.get("naxUnid"):
-            user_ids.append(str(user_doc.get("naxUnid")).strip())
-
-    user_batch = user_doc.get("batch") if user_doc else None
+    user_doc = _candidate_record(db, userId)
+    user_ids = _candidate_ids(userId, user_doc)
 
     # 1. Direct assignments in exam_assignments
     assignments = list(db.exam_assignments.find({"userId": {"$in": user_ids}}))
@@ -502,7 +505,7 @@ def list_assigned_tests():
 
     # Strictly require assignment (by examId in exam_assignments, assignedStudentIds, assignedUsers, or assignedBatches)
     assignment_clauses = [
-        {"_id": {"$in": assigned_exam_ids}},
+        {"_id": {"$in": reference_values(*assigned_exam_ids)}},
         {"assignedStudentIds": {"$in": user_ids}},
         {"assignedUsers": {"$in": user_ids}},
     ]
@@ -522,7 +525,7 @@ def list_assigned_tests():
         elif status == "in_progress":
             # keep the most recent in-progress
             existing = in_progress_map.get(eid)
-            if not existing or (attempt.get("updatedAt") or attempt.get("createdAt")) > (existing.get("updatedAt") or existing.get("createdAt")):
+            if not existing or _attempt_last_activity(attempt) > _attempt_last_activity(existing):
                 in_progress_map[eid] = attempt
 
     # Also check results collection for attempts not in db.attempts (re-seeded DBs)
@@ -531,44 +534,30 @@ def list_assigned_tests():
         if eid:
             submitted_exam_ids.add(eid)
 
-    # Convert submitted examIds to ObjectIds for query
-    from bson import ObjectId as BsonObjectId
-    submitted_oid_list = []
-    for eid in submitted_exam_ids:
-        try:
-            submitted_oid_list.append(BsonObjectId(eid))
-        except Exception:
-            pass
+    # Retain the link to an assessment when the student already started it.
+    assignment_clauses.append({"_id": {"$in": reference_values(*in_progress_map)}})
+    submitted_ids = reference_values(*submitted_exam_ids)
 
     # Include completed exams (attempted ones) in addition to active ones
-    attempted_clause = [{"_id": {"$in": submitted_oid_list}}] if submitted_oid_list else []
-    exam_query = {
-        **tenant_filter,
-        "$or": [
-            {"$and": [{"status": {"$in": ["published", "active", "Ongoing", "Published", "Active"]}}, {"$or": assignment_clauses}]},
-            *attempted_clause,
-        ]
-    }
+    attempted_clause = [{"_id": {"$in": submitted_ids}}] if submitted_ids else []
+    exam_query = {"$and": [tenant_filter, {"$or": [
+        {"status": {"$regex": r"^(published|active|ongoing)$", "$options": "i"}, "$or": assignment_clauses},
+        *attempted_clause,
+    ]}]}
     exams = list(db.exams.find(exam_query).sort("createdAt", -1))
 
     out = []
     for e in exams:
-        passing_percentage = int(e.get("passingPercentage", 40))
+        passing_percentage = stored_int(e.get("passingPercentage"), 40)
 
         # Load the assigned test questions for marks and question-type metadata.
-        qs = list(db.questions.find({"examId": e["_id"]}))
+        qs = list(db.questions.find({"examId": {"$in": reference_values(e["_id"])}}))
         
         # Calculate the test total from stored question marks.
-        total_marks = sum(float(q.get("marks", 1)) for q in qs) if qs else int(e.get("questionCount", 0))
+        question_count = stored_int(e.get("questionCount"), len(qs))
+        total_marks = sum(stored_float(q.get("marks"), 1) for q in qs) if qs else question_count
         
         # Build the candidate-facing question type summary.
-        question_types = set()
-        for q in qs:
-            qtype = q.get("type", "")
-            if qtype == "mcq":
-                question_types.add("MCQ")
-            elif qtype == "multiple":
-                question_types.add("Multiple Choice")
         question_types = set()
         for q in qs:
             qtype = q.get("type", "")
@@ -597,22 +586,21 @@ def list_assigned_tests():
 
         if in_progress_attempt:
             in_progress_id = str(in_progress_attempt["_id"])
-            answers = in_progress_attempt.get("answers") or []
+            answers = _saved_answers(in_progress_attempt)
             answered_count = sum(1 for a in answers if a.get("answer") is not None and a.get("answer") != "" and a.get("answer") != [])
-            time_spent_sec = int(in_progress_attempt.get("timeSpentSec") or 0)
-            current_question_index = int(in_progress_attempt.get("currentQuestionIndex") or 0)
+            time_spent_sec = stored_int(in_progress_attempt.get("timeSpentSec"))
+            current_question_index = stored_int(in_progress_attempt.get("currentQuestionIndex"))
             current_section = str(in_progress_attempt.get("currentSection") or "")
-            if in_progress_attempt.get("updatedAt"):
-                last_saved_at = in_progress_attempt.get("updatedAt").isoformat()
+            last_saved_at = stored_datetime(in_progress_attempt.get("updatedAt"))
         
-        available_from = e.get("availableFrom") or e.get("createdAt")
-        valid_until = e.get("validUntil")
+        available_from = stored_datetime(e.get("availableFrom")) or stored_datetime(e.get("createdAt"))
+        valid_until = stored_datetime(e.get("validUntil"))
         out.append({
             "id": str(e["_id"]),
-            "name": e.get("name"),
-            "duration": int(e.get("duration", 0)),
-            "questions": int(e.get("questionCount", 0)),
-            "sections": e.get("sections", []),
+            "name": exam_name(e),
+            "duration": stored_int(e.get("duration")),
+            "questions": question_count,
+            "sections": e.get("sections") or [],
             "status": _exam_availability(e),
             "availableFrom": available_from,
             "validUntil": valid_until,
@@ -628,7 +616,7 @@ def list_assigned_tests():
             "attemptStatus": attempt_status,
             "attemptId": in_progress_id,
             "answeredCount": answered_count,
-            "totalQuestions": len(qs) or int(e.get("questionCount", 0)),
+            "totalQuestions": len(qs) or question_count,
             "timeSpentSec": time_spent_sec,
             "currentQuestionIndex": current_question_index,
             "currentSection": current_section,
@@ -754,16 +742,16 @@ def get_test_for_taker(exam_id: str):
     if availability != "active":
         return jsonify({"error": "This test is not active"}), 403
 
-    passing_percentage = int(exam.get("passingPercentage", 40))
+    passing_percentage = stored_int(exam.get("passingPercentage"), 40)
 
     if userId:
         if not _is_exam_assigned_to_user(db, oid, exam, userId):
             return jsonify({"error": "Exam not assigned to this user"}), 403
 
-    qs = list(db.questions.find({"examId": oid}))
+    qs = list(db.questions.find({"examId": {"$in": reference_values(oid)}}))
     
     # Calculate the total marks and question-type summary for the test screen.
-    total_marks = sum(float(q.get("marks", 1)) for q in qs) if qs else int(exam.get("questionCount", 0))
+    total_marks = sum(stored_float(q.get("marks"), 1) for q in qs) if qs else stored_int(exam.get("questionCount"))
     
     question_types = set()
     for q in qs:
@@ -794,8 +782,8 @@ def get_test_for_taker(exam_id: str):
             # Preserve only answer shape so multi-select rendering works without exposing answers.
             "correctAnswer": [] if isinstance(q.get("correctAnswer"), list) else "",
             "section": q.get("section"),
-            "marks": float(q.get("marks", 0)),
-            "negativeMarks": float(q.get("negativeMarks", 0) or 0),
+            "marks": stored_float(q.get("marks")),
+            "negativeMarks": stored_float(q.get("negativeMarks")),
             "chartData": q.get("chartData"),
             "tableData": q.get("tableData"),
             "visual_asset": q.get("visual_asset") or q.get("imageReference") or "",
@@ -813,9 +801,9 @@ def get_test_for_taker(exam_id: str):
     return jsonify({
         "test": to_jsonable({
             "id": str(exam["_id"]),
-            "testName": exam.get("name"),
-            "duration": int(exam.get("duration", 0)),
-            "sections": exam.get("sections", []),
+            "testName": exam_name(exam),
+            "duration": stored_int(exam.get("duration")),
+            "sections": exam.get("sections") or [],
             "sectionConfig": exam.get("sectionConfig", []),
             "timerMode": exam.get("timerMode", "overall"),
             "questions": out_questions,
@@ -900,36 +888,30 @@ def start_attempt():
         return jsonify({"error": "Exam not assigned"}), 403
 
     # Prevent a candidate from starting a test they have already submitted.
-    submitted = db.attempts.find_one({
-        "examId": exam_oid,
-        "userId": userId,
-        "status": "submitted"
-    })
+    user_for_exam = _candidate_record(db, userId)
+    user_exam = {"examId": {"$in": reference_values(exam_oid)},
+                 "userId": {"$in": _candidate_ids(userId, user_for_exam)}}
+    submitted = db.attempts.find_one({**user_exam, "status": "submitted"})
     if submitted:
         return jsonify({"error": "Test already attempted"}), 409
 
     # Resume the candidate's existing in-progress attempt when available.
-    existing = db.attempts.find_one({
-        "examId": exam_oid,
-        "userId": userId,
-        "status": "in_progress"
-    })
+    existing = max(db.attempts.find({**user_exam, "status": "in_progress"}), key=_attempt_last_activity, default=None)
     if existing:
         return jsonify({
             "attemptId": str(existing["_id"]),
             "isResume": True,
             "updatedAt": to_jsonable(existing.get("updatedAt") or existing.get("startedAt")),
-            "answers": existing.get("answers", []),
-            "timeSpentSec": int(existing.get("timeSpentSec", 0)),
-            "currentQuestionIndex": int(existing.get("currentQuestionIndex", 0)),
+            "answers": _saved_answers(existing),
+            "timeSpentSec": stored_int(existing.get("timeSpentSec")),
+            "currentQuestionIndex": stored_int(existing.get("currentQuestionIndex")),
             "currentSection": str(existing.get("currentSection", "")),
             "questionTimes": existing.get("questionTimes", {})
         })
 
     now = datetime.utcnow()
     exam_for_tenant = db.exams.find_one({"_id": exam_oid}, {"tenantId": 1})
-    user_for_tenant = db.users.find_one({"userId": userId}, {"tenantId": 1})
-    resolved_tenant_id = (exam_for_tenant.get("tenantId") if exam_for_tenant else None) or (user_for_tenant.get("tenantId") if user_for_tenant else None) or DEFAULT_TENANT_ID
+    resolved_tenant_id = (exam_for_tenant.get("tenantId") if exam_for_tenant else None) or (user_for_exam or {}).get("tenantId") or DEFAULT_TENANT_ID
 
     attempt_doc = {
         "examId": exam_oid,
@@ -1199,10 +1181,7 @@ def submit_attempt(attempt_id):
             questions = list(series_paper.get("questions", []))
         elif exam:
             passing_percentage = float(exam.get("passingPercentage", 40))
-            q_match = [{"examId": exam_id}, {"examId": str(exam_id)}]
-            if ObjectId.is_valid(str(exam_id)):
-                q_match.append({"examId": ObjectId(str(exam_id))})
-            questions = list(db.questions.find({"$or": q_match}))
+            questions = list(db.questions.find({"examId": {"$in": reference_values(exam_id)}}))
         else:
             return jsonify({"error": "Exam not found"}), 404
 
@@ -1350,7 +1329,7 @@ def get_result(attempt_id: str):
     # Fill older reports with question text/options so every attempt renders like an exam paper.
     review = out.get("questionReview") or []
     if review and out.get("examId"):
-        question_docs = list(db.questions.find({"examId": out["examId"]}))
+        question_docs = list(db.questions.find({"examId": {"$in": reference_values(out["examId"])}}))
         question_map = {}
         for question in question_docs:
             for raw_id in (question.get("qid"), question.get("id"), question.get("_id")):

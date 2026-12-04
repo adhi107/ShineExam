@@ -515,6 +515,7 @@ function SeriesDetailModal({
 
   const hasOptionalTracks = seriesOptionals.length > 0;
   const currentOptional = series.selectedOptionalSubject || "";
+  const canChooseOptional = hasOptionalTracks && (series.requiresOptionalSelection !== false || Boolean(currentOptional));
 
   // Filter papers for display
   const displayPapers = useMemo(() => {
@@ -598,7 +599,7 @@ function SeriesDetailModal({
         </div>
 
         {/* Optional Track Selector Banner if series supports optional papers */}
-        {hasOptionalTracks && (
+        {canChooseOptional && (
           <div className="sts-optional-track-banner">
             <div className="sts-optional-track-header">
               <div className="sts-optional-track-info">
@@ -1297,7 +1298,8 @@ const StudentTestSeriesView: React.FC<Props> = ({ userName, onStartExam }) => {
                   <div className="sts-grid">
                     {sCards.map(s => {
                       const progress = s.paperCount > 0 ? Math.round((s.attemptedPapers / s.paperCount) * 100) : 0;
-                      const hasOpt = s.hasOptionalPapers || (s.availableOptionalSubjects && s.availableOptionalSubjects.length > 0);
+                      const hasOpt = s.selectedOptionalSubject || (s.requiresOptionalSelection !== false &&
+                        (s.hasOptionalPapers || (s.availableOptionalSubjects && s.availableOptionalSubjects.length > 0)));
 
                       return (
                         <div

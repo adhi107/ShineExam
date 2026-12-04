@@ -182,6 +182,7 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
   const [history, setHistory] = useState<TestHistoryItem[]>([]);
   const [activeExam, setActiveExam] = useState<ExamForTaking | null>(null);
   const [loading, setLoading] = useState(true);
+  const [testLoadError, setTestLoadError] = useState("");
   const [startingId, setStartingId] = useState("");
   const [testTab, setTestTab] = useState<TestTab>("active");
   const [reportTab, setReportTab] = useState<ReportTab>("score");
@@ -240,9 +241,13 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
         apiGet<{ tests: AssignedTest[] }>(`/answerer/tests?userId=${encodeURIComponent(userName)}`),
         apiGet<{ history: TestHistoryItem[] }>(`/answerer/history?userId=${encodeURIComponent(userName)}`),
       ]);
-      const loadedTests = testRes.status === "fulfilled" ? (testRes.value?.tests || []) : [];
+      if (testRes.status === "fulfilled") {
+        setTests(testRes.value?.tests || []);
+        setTestLoadError("");
+      } else {
+        setTestLoadError(testRes.reason instanceof Error ? testRes.reason.message : "Could not load your tests.");
+      }
       const loadedHistory = historyRes.status === "fulfilled" ? (historyRes.value?.history || []) : [];
-      setTests(loadedTests);
       setHistory(loadedHistory);
       apiGet<{categories:CategoryData[]}>(`/answerer/exam-categories?userId=${encodeURIComponent(userName)}`).then(res=>setCategoryData(res.categories||[])).catch(()=>setCategoryData([]));
       apiGet<{ notifications: PortalNotification[] }>(`/answerer/notifications?userId=${encodeURIComponent(userName)}`)
@@ -367,7 +372,7 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
   const visibleTests = useMemo(() => tests.filter(test => {
     const category = categoryFor(test);
     const matchesTab = category === testTab;
-    const testName = test.name.toLowerCase();
+    const testName = (test.name || "").toLowerCase();
     const matchesExam = !selectedExamPage || (test.categoryId===selectedExamPage.categoryId && test.subcategoryId===selectedExamPage.subcategoryId && test.stage===selectedExamPage.stage);
     return matchesTab && matchesExam && testName.includes(search.toLowerCase());
   }), [tests, testTab, search, selectedExamPage]);
@@ -729,7 +734,12 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
               </button>
             </div>
           </div>
-          {loading ? <div className="portal-empty"><span className="loader" />Loading your assessments…</div> : visibleTests.length === 0 ? <div className="portal-empty"><span>◇</span><h3>No {testTab} tests</h3><p>There are no assessments in this section right now.</p></div> :
+          {!loading && testLoadError && <div className="portal-empty" role="alert">
+            <p>{testLoadError}</p>
+            <button type="button" onClick={() => void loadPortal()}>Retry</button>
+          </div>}
+          {loading ? <div className="portal-empty"><span className="loader" />Loading your assessments…</div> : visibleTests.length === 0 ?
+            (!testLoadError && <div className="portal-empty"><span>◇</span><h3>No {testTab} tests</h3><p>There are no assessments in this section right now.</p></div>) :
           <>
             {tests.some(t => t.attemptStatus === "in_progress") && testTab === "active" && (
               <div className="active-resume-hero-banner">

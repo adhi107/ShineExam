@@ -58,6 +58,7 @@ const TestList: React.FC<TestListProps> = ({ onCreateNew, onEditTest }) => {
   const [tests, setTests] = useState<Test[]>([]);
   const [selectedTest, setSelectedTest] = useState<Test | null>(null);
   const [loading, setLoading] = useState(false);
+  const [testLoadError, setTestLoadError] = useState("");
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [batches, setBatches] = useState<{ name: string; count: number }[]>([]);
   const [assigningTest, setAssigningTest] = useState<Test | null>(null);
@@ -95,11 +96,13 @@ const TestList: React.FC<TestListProps> = ({ onCreateNew, onEditTest }) => {
     setLoading(true);
     try {
       const res = await apiGet<any>("/admin/exams");
-      setTests(Array.isArray(res.tests) ? res.tests : []);
+      const records = res.tests ?? res.exams;
+      if (!Array.isArray(records)) throw new Error("The server returned an invalid test list.");
+      setTests(records);
+      setTestLoadError("");
     } catch (e) {
       console.error(e);
-      alert("Failed to load tests from backend");
-      setTests([]);
+      setTestLoadError(e instanceof Error ? e.message : "Could not load the test list.");
     } finally {
       setLoading(false);
     }
@@ -393,7 +396,13 @@ const TestList: React.FC<TestListProps> = ({ onCreateNew, onEditTest }) => {
         ))}
       </div>
 
-      {!loading && filteredTests.length === 0 && (
+      {!loading && testLoadError && (
+        <div className="empty-state" role="alert">
+          <p>{testLoadError}</p>
+          <button className="primary-btn" onClick={() => void loadTests()}>Retry</button>
+        </div>
+      )}
+      {!loading && !testLoadError && filteredTests.length === 0 && (
         <div className="empty-state">
           <div className="empty-state-icon-wrap">
             <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="1.8">
