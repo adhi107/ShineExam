@@ -21,8 +21,11 @@ export default function PrivacyLinks({ showDisclaimer = false }: { showDisclaime
       </nav>
       {showDisclaimer && isVictoryPolicy && (
         <p className="privacy-disclaimer">
-          Victory Study Circle Vizag is an independent exam preparation platform with no government
-          affiliation or endorsement.{' '}
+          <span>
+            Disclaimer: Victory Study Circle is an independent educational platform and does not represent or
+            have any affiliation with any government entity. All learning materials and practice assessments are
+            provided for educational purposes only.
+          </span>{' '}
           <a href={new URL('#government-affiliation', policy).href} rel="noreferrer">Official exam sources</a>
         </p>
       )}
