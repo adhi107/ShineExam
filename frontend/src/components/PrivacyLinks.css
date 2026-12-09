@@ -1,0 +1,20 @@
+.privacy-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.login-footer .privacy-links {
+  justify-content: center;
+}
+
+.privacy-links a,
+.privacy-disclaimer a {
+  color: inherit;
+  font-weight: 700;
+  text-underline-offset: 0.2em;
+}
+
+.privacy-disclaimer {
+  line-height: 1.5;
+}

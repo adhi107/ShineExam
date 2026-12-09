@@ -104,11 +104,18 @@ test('native preview only requests own-origin API documents and strips PDF viewe
   expect(bridge.openDocument).toHaveBeenCalledTimes(1);
 });
 
-test('privacy links appear only with an explicit HTTPS configuration', () => {
+test('privacy links require an HTTPS configuration outside the Victory portal', () => {
   window.SHINE_ANDROID = { apiBaseUrl: 'https://api.shine.test' };
   expect(privacyPolicyUrl()).toBe('');
   window.SHINE_ANDROID.privacyPolicyUrl = 'http://unsafe.test/policy';
   expect(privacyPolicyUrl()).toBe('');
   window.SHINE_ANDROID.privacyPolicyUrl = 'https://policy.shine.test/privacy';
   expect(privacyPolicyUrl()).toBe('https://policy.shine.test/privacy');
+  window.SHINE_ANDROID.privacyPolicyUrl = 'https://user:password@policy.shine.test/privacy';
+  expect(privacyPolicyUrl()).toBe('');
+});
+
+test('the hosted Victory portal has a default privacy policy URL', () => {
+  expect(privacyPolicyUrl('https://skillscanjobs.site')).toBe('https://skillscanjobs.site/privacy');
+  expect(privacyPolicyUrl('https://other.skillscanjobs.site')).toBe('');
 });

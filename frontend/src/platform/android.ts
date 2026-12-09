@@ -102,9 +102,18 @@ export async function openAndroidDocument(source: string, name = 'Document', pre
   } else throw new Error('This document must be opened from the portal');
 }
 
-export function privacyPolicyUrl() {
-  const configured = window.SHINE_ANDROID?.privacyPolicyUrl || process.env.REACT_APP_PRIVACY_POLICY_URL || '';
-  try { const url = new URL(configured); return url.protocol === 'https:' ? url.href : ''; } catch { return ''; }
+const VICTORY_PORTAL_ORIGIN = 'https://skillscanjobs.site';
+export const VICTORY_PRIVACY_URL = `${VICTORY_PORTAL_ORIGIN}/privacy`;
+
+export function privacyPolicyUrl(origin = window.location.origin) {
+  const configured = window.SHINE_ANDROID?.privacyPolicyUrl || process.env.REACT_APP_PRIVACY_POLICY_URL
+    || (origin === VICTORY_PORTAL_ORIGIN ? VICTORY_PRIVACY_URL : '');
+  try {
+    const url = new URL(configured);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
+  } catch {
+    return '';
+  }
 }
 
 export function installAndroidIntegration() {

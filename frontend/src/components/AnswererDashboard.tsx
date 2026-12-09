@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { apiGet, apiPost } from "../services/api";
 import { normalizeSearchText } from "../utils/filterUtils";
+import PrivacyLinks from "./PrivacyLinks";
 import TestInterface from "./TestInterface";
 import ShineLogo from "./ShineLogo";
 import StudentClasses from "./StudentClasses";
@@ -916,6 +917,7 @@ const AnswererDashboard: React.FC<Props> = ({ userName, onLogout }) => {
       {accountPanel && <div className="account-modal-backdrop" onMouseDown={() => setAccountPanel(null)}><section className="account-modal" onMouseDown={event => event.stopPropagation()}>
         <header><div><span>{accountPanel === "profile" ? "CANDIDATE ACCOUNT" : "ACCOUNT SETTINGS"}</span><h2>{accountPanel === "profile" ? "My Profile" : "Settings & Password"}</h2></div><button onClick={() => setAccountPanel(null)}>×</button></header>
         {accountPanel === "profile" ? <div className="profile-details"><div className="large-avatar">{userName.charAt(0).toUpperCase()}</div><h3>{accountInfo?.name || userName}</h3><p>Shine Candidate</p><dl><div><dt>User ID</dt><dd>{accountInfo?.userId || userName}</dd></div><div><dt>Email</dt><dd>{accountInfo?.email || "Not provided"}</dd></div><div><dt>College email</dt><dd>{accountInfo?.collegeEmail || "Not provided"}</dd></div><div><dt>Account status</dt><dd className="active-account">● {accountInfo?.isActive === false ? "Inactive" : "Active"}</dd></div></dl></div> : <div className="settings-content">
+          <PrivacyLinks />
           <DeviceSessions onLogout={onLogout} />
           <div className="settings-section"><h3>Preferences</h3><label className="setting-row"><div><strong>Email notifications</strong><small>Receive assessment and report updates.</small></div><input type="checkbox" checked={emailNotifications} onChange={e => setEmailNotifications(e.target.checked)} /></label><label className="setting-row"><div><strong>Default grid view</strong><small>Show tests as cards instead of a list.</small></div><input type="checkbox" checked={gridView} onChange={e => setGridView(e.target.checked)} /></label><button className="settings-save" onClick={savePreferences}>Save preferences</button></div>
           <div className="settings-section"><h3>Change password</h3><label>Current password<input type="password" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} /></label><label>New password<input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} /></label><button className="settings-save" disabled={savingPassword} onClick={changePassword}>{savingPassword ? "Updating…" : "Update password"}</button>{passwordMessage && <p className="settings-message">{passwordMessage}</p>}</div>

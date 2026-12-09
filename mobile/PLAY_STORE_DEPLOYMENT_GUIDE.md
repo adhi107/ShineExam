@@ -2,6 +2,8 @@
 
 This guide provides step-by-step instructions for testing, signing, and publishing the native Android application **Shine Exam** (`com.shineexam.portal`) to the **Google Play Store**.
 
+For **Victory Study Circle Vizag**, use the [store listing draft, policy URLs, and Data safety review](../docs/mobile/privacy-and-data-safety.md).
+
 ---
 
 ## 1. Application Identity & Configuration
@@ -97,7 +99,7 @@ mobile/android/app/build/outputs/bundle/shineRelease/app-shine-release.aab
 
 ### Step 3: Complete App Content Declarations
 Under **Policy and Programs > App content**:
-1. **Privacy Policy**: Provide a valid URL (e.g., `https://skillscanjobs.site/privacy`).
+1. **Privacy policy**: Enter `https://skillscanjobs.site/privacy`.
 2. **Ads**: Select "No, my app does not contain ads".
 3. **App Access**: Provide test credentials for reviewers:
    - Role: Student (e.g. `student@shineexam.com` / password)
@@ -105,9 +107,8 @@ Under **Policy and Programs > App content**:
 4. **Target Audience and Content**: Select target age group (e.g. 18 and over / 13-17 as applicable).
 5. **Government Apps**: Select "No".
 6. **Financial Features**: Select "None" (unless in-app payment is active).
-7. **Data Safety**:
-   - Data collection: Personal info (Email, Name for student authentication).
-   - Security practices: All data in transit is encrypted using HTTPS. Account deletion can be requested through the institution portal.
+7. **Data safety**. Verify the shipped bundle and production data flows against the [data-use inventory](../docs/mobile/privacy-and-data-safety.md#data-safety-review).
+8. **Account deletion URL**. Enter `https://skillscanjobs.site/privacy#account-deletion`.
 
 ### Step 4: Upload the Bundle (.aab) to Internal Testing
 1. Navigate to **Testing > Internal testing**.
